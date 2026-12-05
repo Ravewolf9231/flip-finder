@@ -87,7 +87,7 @@ def add_photo(conn: sqlite3.Connection, purchase_id: int, src: str | Path, *, ba
     shutil.copy2(src, dest)
     cur = conn.execute(
         "INSERT INTO purchase_photos (purchase_id, path, caption, taken_at) VALUES (?, ?, ?, ?)",
-        (purchase_id, str(dest.relative_to(base)), caption, iso(now())),
+        (purchase_id, dest.relative_to(base).as_posix(), caption, iso(now())),  # "/" on every OS
     )
     conn.commit()
     return cur.lastrowid

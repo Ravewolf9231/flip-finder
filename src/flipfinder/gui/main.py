@@ -8,9 +8,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon, QTabWidget
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QPushButton, QSystemTrayIcon, QTabWidget
 
-from .. import settings
+from .. import __version__, settings
 from ..db import connect, init_db
 from .common import dollars
 from . import theme
@@ -102,6 +103,16 @@ class MainWindow(QMainWindow):
                 lambda reason: self.show_window() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
             self.tray.messageClicked.connect(self.show_window)
             self.tray.show()
+
+        self.pending_update = None
+        self.update_button = QPushButton("Update available")
+        self.update_button.setProperty("primary", True)
+        self.update_button.clicked.connect(self.offer_update)
+        self.update_button.setVisible(False)
+        self.menuBar().setCornerWidget(self.update_button, Qt.Corner.TopRightCorner)
+        self.update_timer = QTimer(self)
+        self.update_timer.timeout.connect(self._auto_update_check)
+        self.update_timer.start(60 * 60 * 1000)   # hourly look at whether a check is due (every 12 h)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.start_refresh)
@@ -219,12 +230,79 @@ class MainWindow(QMainWindow):
             a = QAction(text, self)
             a.triggered.connect(fn)
             sell_menu.addAction(a)
+        help_menu = bar.addMenu("&Help")
+        for text, fn in (("Setup assistant…", self.setup_assistant), ("How to sell (guide)", self.show_guide),
+                         ("Check for updates…", self.check_updates), ("About Flip Finder", self.about)):
+            a = QAction(text, self)
+            a.triggered.connect(fn)
+            help_menu.addAction(a)
         tools = bar.addMenu("&Tools")
         for text, fn in (("Search for deals now", self.start_refresh), ("Find on Depop…", self.depop_research),
                          ("Sync eBay listing stats", self.sell.sync_ebay)):
             a = QAction(text, self)
             a.triggered.connect(fn)
             tools.addAction(a)
+        bar.removeAction(help_menu.menuAction())
+        bar.addAction(help_menu.menuAction())
+
+    # -- setup and updates --------------------------------------------------------
+
+    def startup_tasks(self) -> None:
+        """Run once the window is up: tidy old update files, first-run setup, and an update check."""
+        from .. import quickstart, updater
+        from .updates import offer_old_copy_removal
+
+        try:
+            updater.cleanup_downloads()
+        except OSError:
+            pass
+        offer_old_copy_removal(self)
+        if quickstart.needs_setup(self.conn):
+            self.setup_assistant()
+        QTimer.singleShot(8_000, self._auto_update_check)
+
+    def setup_assistant(self) -> None:
+        from .setup_assistant import SetupAssistant
+
+        self.show_window()
+        SetupAssistant(self).exec()
+
+    def _auto_update_check(self) -> None:
+        from .. import updater
+        from .updates import check
+
+        if updater.due_for_check(self.conn):
+            check(self, manual=False)
+
+    def check_updates(self) -> None:
+        from .updates import check
+
+        self.status("Checking for updates…")
+        check(self, manual=True)
+
+    def set_pending_update(self, release) -> None:
+        """A newer version you haven't installed: keep a button for it in the corner."""
+        self.pending_update = release
+        self.update_button.setVisible(release is not None)
+        if release is not None:
+            self.update_button.setText(f"Update to {release.version}")
+            self.update_button.setToolTip("A new version is ready. Click to see what's new and install it.")
+
+    def offer_update(self) -> None:
+        from .updates import UpdateDialog
+
+        if self.pending_update is None:
+            self.check_updates()
+            return
+        UpdateDialog(self, self.pending_update).exec()
+
+    def about(self) -> None:
+        from .. import updater
+        from .common import info
+
+        where = "installed" if updater.is_installed() else ("unzipped copy" if updater.is_frozen() else "source")
+        info(self, f"Flip Finder {__version__} ({where})\n\nData folder: {settings.data_dir()}\n"
+                   f"Releases: {updater.RELEASES_PAGE}")
 
     def show_guide(self) -> None:
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser, QVBoxLayout
@@ -338,15 +416,51 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
 
-def main(db_path: str | None = None) -> int:
-    app = QApplication.instance() or QApplication(sys.argv)
+SERVER_NAME = "FlipFinder-single-instance"
+
+
+def _already_running() -> bool:
+    """If Flip Finder is already open, ask it to show its window and return True."""
+    sock = QLocalSocket()
+    sock.connectToServer(SERVER_NAME)
+    if sock.waitForConnected(500):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+        return True
+    return False
+
+
+def main(db_path: str | None = None, argv: list[str] | None = None) -> int:
+    argv = sys.argv if argv is None else argv
+    app = QApplication.instance() or QApplication(argv)
     app.setApplicationName("Flip Finder")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("FlipFinder")
     app.setWindowIcon(QIcon(str(ICON)))
     app.setQuitOnLastWindowClosed(False)
+    if _already_running():
+        return 0
+    server = QLocalServer()
+    QLocalServer.removeServer(SERVER_NAME)   # clear a stale name left by a crash
+    server.listen(SERVER_NAME)
     window = MainWindow(db_path or str(settings.default_db_path()))
     theme.apply(app, window.prefs)
-    window.show()
+
+    def wake() -> None:
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.readyRead.connect(conn.readAll)
+            conn.disconnected.connect(conn.deleteLater)
+        window.show_window()
+
+    server.newConnection.connect(wake)
+    if "--tray" in argv and window.tray is not None:
+        pass   # started with Windows: stay in the tray until clicked
+    else:
+        window.show()
+    QTimer.singleShot(0, window.startup_tasks)
     return app.exec()
 
 

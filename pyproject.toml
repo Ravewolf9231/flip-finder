@@ -1,6 +1,6 @@
 [project]
 name = "flipfinder"
-version = "0.1.0"
+version = "0.2.0"
 description = "Find, score, and track resale flips."
 requires-python = ">=3.11"
 dependencies = [

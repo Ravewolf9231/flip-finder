@@ -211,3 +211,73 @@ def test_sell_step_by_step(qapp, tmp_path, monkeypatch):
     finally:
         w._quitting = True
         w.close()
+
+
+def test_setup_assistant_and_updates(qapp, tmp_path, monkeypatch):
+    from flipfinder import quickstart, settings, updater
+    from flipfinder.gui import updates
+    from flipfinder.gui.main import MainWindow
+    from flipfinder.gui import setup_assistant
+    from flipfinder.gui.setup_assistant import SetupAssistant
+
+    problems = []
+    monkeypatch.setattr(setup_assistant, "error", lambda parent, msg: problems.append(msg))
+    saved = {}
+    monkeypatch.setattr(settings, "set_ebay_credentials", lambda a, b: saved.update(ebay=(a, b)))
+    monkeypatch.setattr(settings, "get_ebay_credentials", lambda: saved.get("ebay"))
+    w = MainWindow(str(tmp_path / "setup.db"))
+    try:
+        assert quickstart.needs_setup(w.conn)
+        wiz = SetupAssistant(w)
+        wiz.show()
+        wiz.next()                                        # welcome → you
+        wiz.you.platform.setCurrentIndex(wiz.you.platform.findData("depop"))
+        wiz.you.zip.setText("bad")
+        wiz.next()
+        assert wiz.currentPage() is wiz.you and "ZIP" in problems[-1]   # bad ZIP keeps you on the page
+        wiz.you.zip.setText("43215")
+        wiz.next()
+        assert wiz.currentPage() is wiz.searches and settings.get(w.conn, "sell.platform") == "depop"
+        checked = [s for cb, s in wiz.searches.boxes if cb.isChecked()]
+        assert len(checked) == len(quickstart.DEFAULT_PICKS)
+        wiz.searches.custom.setPlainText("filson tin cloth")
+        wiz.searches.custom_max.setText("45")
+        wiz.next()
+        assert wiz.searches.added == 6
+        wiz.accounts.ebay_id.setText("app-id")
+        wiz.next()
+        assert wiz.currentPage() is wiz.accounts and "both" in problems[-1]   # needs both eBay keys
+        wiz.accounts.ebay_secret.setText("cert-id")
+        wiz.next()
+        assert saved["ebay"] == ("app-id", "cert-id")
+        wiz.background.hours.setValue(4)
+        wiz.background.updates.setChecked(False)
+        wiz.next()
+        assert settings.get_int(w.conn, "refresh.hours", 0) == 4 and not updater.auto_check_on(w.conn)
+        text = wiz.done_page.summary.text()
+        assert "6 deal search(es) saved" in text and "eBay connected" in text
+        started = []
+        monkeypatch.setattr(w, "start_refresh", lambda: started.append(1))
+        wiz.done_page.search_now.setChecked(True)
+        wiz.accept()
+        assert started and not quickstart.needs_setup(w.conn)
+        assert w.searches.table.rowCount() == 6
+
+        # an update you put off stays one click away; skipping hides it until you ask
+        release = updater.latest_release(lambda url: {
+            "body": "- New", "assets": [
+                {"name": "FlipFinder-Setup-9.9.9.exe", "browser_download_url": "https://e.test/s.exe", "size": 1},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://e.test/sums"}]})
+        w.set_pending_update(release)
+        assert w.update_button.isVisibleTo(w) and "9.9.9" in w.update_button.text()
+        dlg = updates.UpdateDialog(w, release)
+        assert "New" in dlg.findChildren(updates.QTextBrowser)[0].toPlainText()
+        shown = []
+        monkeypatch.setattr(updates, "info", lambda parent, msg: shown.append(msg))
+        dlg.update_now()                                     # tests run from source: explains git pull
+        assert shown and "git pull" in shown[0]
+        dlg.skip()
+        assert settings.get(w.conn, "update.skipped") == "9.9.9" and not w.update_button.isVisibleTo(w)
+    finally:
+        w._quitting = True
+        w.close()

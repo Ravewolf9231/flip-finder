@@ -7,3 +7,4 @@ dist/
 *.db-wal
 *.db-shm
 .pytest_cache/
+src/flipfinder/_version.py

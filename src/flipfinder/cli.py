@@ -17,6 +17,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from .db import connect, init_db
 from .fees import FeeScheduleError, load_fee_schedule
 from .profit import FlipInputs, calculate_profit, conservative_sale_price, max_buy_price, median
+from . import __version__
 from .settings import default_db_path
 
 
@@ -173,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
     parser = argparse.ArgumentParser(prog="flipfinder")
     parser.add_argument("--db", help=f"database file (default: {default_db_path()})")
+    parser.add_argument("--version", action="version", version=f"Flip Finder {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("gui", help="open the app")

@@ -6,21 +6,40 @@ listings; you decide what to buy and what to post.
 
 ## Install
 
-**Build the .exe on Windows** (needs Python 3.11+ from python.org):
+1. Open the **[Releases page](https://github.com/Ravewolf9231/flip-finder/releases/latest)** and download
+   `FlipFinder-Setup-<version>.exe`.
+2. Run it. It installs for your Windows user only (no admin password), adds Flip Finder to the Start
+   menu and desktop, and opens it. Windows SmartScreen may warn about an unrecognized app because the
+   installer isn't code-signed: choose *More info → Run anyway*.
+3. The **setup assistant** opens the first time and sets everything up in a couple of minutes: where you
+   sell, your ZIP and shipping, starter deal searches (Carhartt, Levi's, Patagonia, North Face, and more,
+   or your own), your eBay, Depop, and AI accounts, start-with-Windows, and searching while the app is
+   closed. Skip anything; *Help → Setup assistant* reopens it.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
-```
+Had an older unzipped copy? Install this way once; the app offers to delete the old folder for you.
 
-This runs the tests, then produces `dist\FlipFinder\FlipFinder.exe` and `dist\FlipFinder-windows.zip`.
-If the project is on GitHub, the **Build Windows app** workflow (Actions tab → Run workflow) builds the
-same zip on a Windows machine for you.
+Your data lives in `%APPDATA%\FlipFinder` (database and purchase photos), separate from the program, so
+installing, updating, and uninstalling never touch it. Back that folder up.
 
-**Or run from source:** `pip install -e ".[dev]"`, then `flipfinder gui`.
+**Build it yourself instead:** `powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1` (needs
+Python 3.11+), or run from source with `pip install -e ".[dev]"` then `flipfinder gui`.
 
-Your data lives in `%APPDATA%\FlipFinder` (database and purchase photos). Back that folder up.
+## Updates
 
-## First run
+Every change that passes the tests is published as a new release automatically. The app checks for one
+when it starts (at most every 12 hours; turn it off in *Settings → Updates and setup*) and asks:
+
+- **Update now**: downloads the installer, checks its SHA-256 checksum, closes, updates, and reopens in
+  about a minute. The update replaces the old program files instead of adding to them, and the
+  downloaded installer is deleted next time the app starts, so nothing piles up.
+- **Later**: nothing changes. An **Update to x.y.z** button stays in the top-right corner to install it
+  whenever you like.
+- **Skip this version**: no reminders for that version. *Help → Check for updates* still offers it, and
+  the next version is offered as usual.
+
+## First run (by hand)
+
+The setup assistant covers most of this. The rest, or if you skipped it:
 
 1. **Settings → eBay developer keys.** Create a production keyset at developer.ebay.com and paste the
    App ID and Cert ID. They're saved in Windows Credential Manager. Press *Test connection*.
@@ -147,6 +166,7 @@ first. **Simple mode** (View menu) shows only Today, Deals, Sell, Tracker, and S
 flipfinder run                                    # one search cycle; prints alerts
 flipfinder today                                  # today's to-do list
 flipfinder doctor                                 # what's set up and what's missing
+flipfinder --version
 flipfinder depop "carhartt detroit jacket" --max 60 --add   # search Depop; --add puts results in Deals
 flipfinder profit --platform ebay --buy 25 --comps 70,80,85,95,110 --ship-charged 9 --label 8.50 --max-buy --min-profit 20
 flipfinder import-listings poshmark listings.csv
@@ -154,8 +174,8 @@ flipfinder import-comps ebay sold.csv --source terapeak
 flipfinder export flips-2026.csv --year 2026
 ```
 
-To search while the app is closed, add a Windows Task Scheduler task that runs
-`flipfinder-cli.exe run` every few hours.
+To search while the app is closed, tick *Also search when Flip Finder is fully closed* in the setup assistant (it adds a
+Task Scheduler task named "FlipFinder Search" that runs `flipfinder-cli.exe run`; uninstalling removes it).
 
 ## Limits to know about
 
@@ -199,6 +219,8 @@ pyinstaller packaging/flipfinder.spec
 | `tracker.py`, `imports.py` | Purchases, sales, tax export, CSV imports |
 | `selling.py`, `coach.py` | Listing drafts, live listings, stats; the listing coach and listing health |
 | `sources/ebay_sell.py` | eBay seller sign-in, Inventory API publishing, prices, ending, traffic report |
+| `updater.py` | Checks GitHub releases, downloads and verifies the installer, runs it |
+| `quickstart.py`, `winsetup.py` | Setup assistant logic; start with Windows and closed-app searches |
 | `sources/oxylabs.py` | Depop's search page through Oxylabs' Web Scraper API, and the page parser |
 | `sources/parallel.py` | Depop listings through Parallel Shopping Search, Web Search, and Extract |
 | `ai.py` | Optional Claude listing opinion (structured output, photos) |

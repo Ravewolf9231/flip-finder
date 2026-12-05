@@ -4,13 +4,23 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ["v*"]
+
+permissions:
+  contents: write   # to publish releases
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      FF_VERSION: 0.2.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # tags, for release notes
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -20,6 +30,8 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
+      - name: Stamp version
+        run: Set-Content -Path src\flipfinder\_version.py -Value "VERSION = `"$env:FF_VERSION`"" -Encoding utf8
       - name: Build
         run: pyinstaller --noconfirm --clean packaging/flipfinder.spec
       - name: Smoke test the build
@@ -29,7 +41,53 @@ jobs:
           dist\FlipFinder\flipfinder-cli.exe --db "$env:RUNNER_TEMP\smoke.db" doctor
           if ($LASTEXITCODE -ne 0) { exit 1 }
           dist\FlipFinder\flipfinder-cli.exe --db "$env:RUNNER_TEMP\smoke.db" today
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $v = (dist\FlipFinder\flipfinder-cli.exe --version) -join ""
+          if ($v -ne "Flip Finder $env:FF_VERSION") { throw "version stamp wrong: $v" }
+      - name: Build installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc /Qp "/DAppVersion=$env:FF_VERSION" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Test the installer (install, update over it, uninstall)
+        run: |
+          $dir = "$env:RUNNER_TEMP\ffinstall"
+          $setup = "dist\FlipFinder-Setup-$env:FF_VERSION.exe"
+          foreach ($pass in 1, 2) {
+            $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "install pass $pass failed: $($p.ExitCode)" }
+          }
+          $v = (& "$dir\flipfinder-cli.exe" --version) -join ""
+          if ($v -ne "Flip Finder $env:FF_VERSION") { throw "installed version wrong: $v" }
+          & "$dir\flipfinder-cli.exe" --db "$env:RUNNER_TEMP\inst.db" doctor
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "$dir\unins000.exe")) { throw "no uninstaller" }
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          foreach ($i in 1..30) { if (-not (Test-Path "$dir\FlipFinder.exe")) { break }; Start-Sleep -Seconds 1 }
+          if (Test-Path "$dir\FlipFinder.exe") { throw "uninstall left the app behind" }
+      - name: Package
+        run: |
+          Compress-Archive -Path dist\FlipFinder -DestinationPath "dist\FlipFinder-$env:FF_VERSION-portable.zip" -Force
+          Set-Location dist
+          $files = "FlipFinder-Setup-$env:FF_VERSION.exe", "FlipFinder-$env:FF_VERSION-portable.zip"
+          $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $_" } |
+            Set-Content -Path SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: FlipFinder-windows
-          path: dist/FlipFinder
+          path: |
+            dist/FlipFinder-Setup-*.exe
+            dist/SHA256SUMS.txt
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $prev = git describe --tags --abbrev=0 --match "v*" 2>$null
+          if ($LASTEXITCODE -eq 0 -and $prev) { $range = "$prev..HEAD" } else { $range = "-15" }
+          $log = git log $range --no-merges --pretty="format:- %s"
+          @("## What's new", "", $log, "", "Install: download FlipFinder-Setup-$env:FF_VERSION.exe and run it. Already installed? The app offers this update itself.") |
+            Set-Content -Path notes.md -Encoding utf8
+          gh release create "v$env:FF_VERSION" "dist\FlipFinder-Setup-$env:FF_VERSION.exe" "dist\FlipFinder-$env:FF_VERSION-portable.zip" "dist\SHA256SUMS.txt" --title "Flip Finder $env:FF_VERSION" --notes-file notes.md --target $env:GITHUB_SHA

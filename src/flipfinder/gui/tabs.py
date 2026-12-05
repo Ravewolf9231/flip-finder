@@ -996,6 +996,23 @@ class SettingsTab(QWidget):
         form.addRow(note)
         left.addWidget(box)
 
+        from .. import __version__, winsetup
+
+        box = QGroupBox("Updates and setup")
+        form = QFormLayout(box)
+        form.addRow("Version", QLabel(__version__))
+        self.auto_update = QCheckBox("Check for updates automatically (you choose whether to install)")
+        self.auto_update.toggled.connect(lambda on: settings.put(self.app.conn, "update.auto_check", int(on)))
+        form.addRow(self.auto_update)
+        self.start_with_windows = QCheckBox("Start with Windows (in the tray)")
+        self.start_with_windows.setEnabled(winsetup.available())
+        self.start_with_windows.toggled.connect(self._set_startup)
+        form.addRow(self.start_with_windows)
+        row, _ = button_row(("Check for updates", lambda: self.app.check_updates()),
+                            ("Setup assistant…", lambda: self.app.setup_assistant()))
+        form.addRow(row)
+        left.addWidget(box)
+
         box = QGroupBox("eBay developer keys")
         form = QFormLayout(box)
         self.app_id = QLineEdit()
@@ -1171,6 +1188,13 @@ class SettingsTab(QWidget):
                 box.addItem(settings.get(conn, f"ebay.policy.{key}.name", saved) or saved, saved)
             if saved:
                 box.setCurrentIndex(box.findData(saved))
+        from .. import updater, winsetup
+
+        for box, value in ((self.auto_update, updater.auto_check_on(conn)),
+                           (self.start_with_windows, winsetup.starts_with_windows())):
+            box.blockSignals(True)
+            box.setChecked(value)
+            box.blockSignals(False)
         self.parallel_on.setChecked(settings.get_int(conn, "parallel.depop", 1) == 1)
         i = self.depop_source.findData(settings.get(conn, "depop.source", "auto") or "auto")
         self.depop_source.setCurrentIndex(max(0, i))
@@ -1296,6 +1320,14 @@ class SettingsTab(QWidget):
             info(self, "eBay selling settings saved.")
 
     # -- Parallel and AI ---------------------------------------------------------
+
+    def _set_startup(self, on: bool) -> None:
+        from .. import winsetup
+
+        try:
+            winsetup.set_start_with_windows(on)
+        except OSError as e:
+            error(self, f"Couldn't change the Windows startup setting: {e}")
 
     def _depop_status(self) -> None:
         client = settings.depop_client(self.app.conn)

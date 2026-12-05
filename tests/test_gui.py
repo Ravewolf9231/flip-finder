@@ -281,3 +281,28 @@ def test_setup_assistant_and_updates(qapp, tmp_path, monkeypatch):
     finally:
         w._quitting = True
         w.close()
+
+
+def test_deals_tab_explains_why_it_is_empty(qapp, tmp_path, monkeypatch):
+    from flipfinder import settings
+    from flipfinder.gui.main import MainWindow
+
+    w = MainWindow(str(tmp_path / "empty.db"))
+    try:
+        w.feed.refresh()
+        assert w.feed.help_box.isVisibleTo(w.feed)
+        text = " ".join(lbl.text() for lbl in w.feed.help_box.findChildren(QtWidgets.QLabel))
+        assert "Nowhere to search yet" in text and "No saved searches" in text
+        buttons = {b.text() for b in w.feed.help_box.findChildren(QtWidgets.QPushButton)}
+        assert {"Add eBay keys", "Pick searches"} <= buttons
+        w.fix("settings")
+        assert w.tabs.currentWidget() is w.settings_tab
+        runs = []
+        monkeypatch.setattr(w, "start_refresh", lambda: runs.append(1))
+        w.fix("auto_comps")
+        assert settings.get_int(w.conn, "comps.oxylabs_ebay", 0) == 1 and runs == [1]
+        w.today.refresh()
+        assert any("Nowhere to search yet" in w.today.todo.item(r, 1).text() for r in range(w.today.todo.rowCount()))
+    finally:
+        w._quitting = True
+        w.close()

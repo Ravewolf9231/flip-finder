@@ -144,4 +144,4 @@ def test_cli_today_survives_a_narrow_console_encoding(tmp_path, capsys, monkeypa
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
     assert main(["--db", str(tmp_path / "t.db"), "today"]) == 0
     sys.stdout.flush()
-    assert b"Add sold prices" in raw.getvalue()
+    assert b"Nowhere to search yet" in raw.getvalue() and b"sold price(s) to compare against" in raw.getvalue()

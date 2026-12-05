@@ -84,8 +84,64 @@ class FeedTab(QWidget):
         )
         layout = QVBoxLayout(self)
         layout.addLayout(top)
+        from PySide6.QtWidgets import QFrame
+
+        self.help_box = QFrame()
+        self.help_box.setObjectName("dealHelp")
+        self.help_box.setStyleSheet("#dealHelp { border: 1px solid #d9a441; border-radius: 6px; }")
+        box_layout = QVBoxLayout(self.help_box)
+        self.help_title = QLabel()
+        self.help_title.setStyleSheet("font-size: 12pt; font-weight: bold; border: none;")
+        box_layout.addWidget(self.help_title)
+        self.help_layout = QVBoxLayout()
+        box_layout.addLayout(self.help_layout)
+        layout.addWidget(self.help_box)
         layout.addWidget(split)
         layout.addLayout(actions)
+
+    def show_issues(self, listing_count: int) -> None:
+        """Explain what's missing, with buttons that fix it. Hidden once deals with profit show up."""
+        from ..diagnose import deal_issues
+
+        issues = deal_issues(self.app.conn)
+        blockers = [i for i in issues if i.level == "blocker"]
+        show = issues if (blockers or listing_count == 0) else [i for i in issues if "problem" in i.title]
+        self.help_box.setVisible(bool(show))
+        if getattr(self, "_shown_issues", None) == show:
+            return
+        self._shown_issues = show
+
+        def clear(layout) -> None:
+            while layout.count():
+                item = layout.takeAt(0)
+                if item.widget():
+                    item.widget().hide()
+                    item.widget().setParent(None)
+                    item.widget().deleteLater()
+                elif item.layout():
+                    clear(item.layout())
+
+        clear(self.help_layout)
+        if not show:
+            return
+        self.help_title.setText("Why there are no deals yet" if blockers or listing_count == 0 else
+                                "The last search had problems")
+        for n, issue in enumerate(show[:4], 1):
+            color = "#c8393b" if issue.level == "blocker" else "#c27c0e"
+            label = QLabel(f"<span style='color:{color}'><b>{n}. {html.escape(issue.title)}</b></span><br>"
+                           f"<span style='font-weight:normal'>{html.escape(issue.detail)}</span>")
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.RichText)
+            label.setStyleSheet("border: none;")
+            row = QHBoxLayout()
+            row.addWidget(label, 1)
+            for text, key in issue.actions:
+                b = QPushButton(text)
+                if key == issue.actions[0][1]:
+                    b.setProperty("primary", True)
+                b.clicked.connect(lambda _=False, k=key: self.app.fix(k))
+                row.addWidget(b)
+            self.help_layout.addLayout(row)
 
     def refresh(self) -> None:
         if self.source.count() == 0:
@@ -133,6 +189,7 @@ class FeedTab(QWidget):
                 (str(r["dups"]) if r["dups"] and r["dups"] > 0 else "", r["dups"] or 0),
             ]))
         self.table.set_rows(out)
+        self.show_issues(len(out))
         self.details.setHtml("<i>Select a listing to see why it scored the way it did.</i>" if out else
                              "<i>No listings yet. Add a saved search (Searches tab) and press Search now, "
                              "or import listings (Import tab).</i>")
@@ -1090,6 +1147,10 @@ class SettingsTab(QWidget):
         self.oxy_pass = QLineEdit(echoMode=QLineEdit.EchoMode.Password, placeholderText="Web Scraper API password")
         form.addRow("Oxylabs user", self.oxy_user)
         form.addRow("Oxylabs password", self.oxy_pass)
+        self.oxy_comps = QCheckBox("Also collect eBay sold prices through Oxylabs (one request per search a week)")
+        self.oxy_comps.setToolTip("Reads recent eBay sales for each saved search, so the app can estimate profit "
+                                  "without eBay's sold-price API. Check that this fits eBay's and Oxylabs' terms.")
+        form.addRow(self.oxy_comps)
         self.parallel_key = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
         self.parallel_key.setPlaceholderText("Parallel API key (platform.parallel.ai)")
         self.parallel_max = QSpinBox(minimum=5, maximum=50, suffix=" results per search")
@@ -1196,6 +1257,7 @@ class SettingsTab(QWidget):
             box.setChecked(value)
             box.blockSignals(False)
         self.parallel_on.setChecked(settings.get_int(conn, "parallel.depop", 1) == 1)
+        self.oxy_comps.setChecked(settings.get_int(conn, "comps.oxylabs_ebay", 0) == 1)
         i = self.depop_source.findData(settings.get(conn, "depop.source", "auto") or "auto")
         self.depop_source.setCurrentIndex(max(0, i))
         oxy = settings.get_oxylabs_credentials()
@@ -1372,6 +1434,7 @@ class SettingsTab(QWidget):
             self.oxy_pass.clear()
             self.oxy_pass.setPlaceholderText("Saved (type a new password to replace it)")
         settings.put(self.app.conn, "depop.source", self.depop_source.currentData())
+        settings.put(self.app.conn, "comps.oxylabs_ebay", int(self.oxy_comps.isChecked()))
         key = self.parallel_key.text().strip()
         if key:
             try:

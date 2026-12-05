@@ -87,10 +87,14 @@ def _run(conn) -> int:
             print(f"ALERT [{a.search_name}] {a.title}: {money(a.price_cents)}, "
                   f"profit {money(a.profit_cents)}, score {a.flip_score}  {a.url or ''}")
 
+    from . import settings
+
     adapters = build_adapters(conn)
     if not adapters:
         print("No marketplace keys set up yet (Settings in the app, or EBAY_CLIENT_ID / EBAY_CLIENT_SECRET).")
-    r = run_cycle(conn, adapters, notify=notify)
+    r = run_cycle(conn, adapters, notify=notify, sold_source=settings.ebay_sold_client(conn))
+    if r.comps_added:
+        print(f"Added {r.comps_added} eBay sold price(s).")
     print(f"Searches {r.searches_run}, listings seen {r.listings_seen}, probably sold {r.gone}, "
           f"scored {r.scored}, alerts {len(r.alerts)}, held for quiet hours {r.held_for_quiet_hours}")
     for e in r.errors:
@@ -132,6 +136,13 @@ def _doctor(conn, db: str) -> int:
     except ImportError:
         line(False, "Pillow missing: photo checks are off")
         ok = False
+    from .diagnose import deal_issues
+
+    issues = deal_issues(conn)
+    if issues:
+        print("\nWhy there may be no deals:")
+        for i in issues:
+            print(f"  {'!!' if i.level == 'blocker' else ' !'} {i.title}: {i.detail}")
     print("\n-- = optional and not set up yet. XX = broken.")
     return 0 if ok else 1
 

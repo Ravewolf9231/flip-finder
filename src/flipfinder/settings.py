@@ -207,3 +207,13 @@ def depop_client(conn):
 
         return ParallelDepop(key, max_results=get_int(conn, "parallel.max_results", 20))
     return None
+
+
+def ebay_sold_client(conn):
+    """Reads eBay sold prices through Oxylabs, if you've turned that on (Settings → Depop/Oxylabs)."""
+    oxy = get_oxylabs_credentials()
+    if not oxy or get_int(conn, "comps.oxylabs_ebay", 0) != 1:
+        return None
+    from .sources.ebay_sold_page import OxylabsEbaySold
+
+    return OxylabsEbaySold(*oxy)

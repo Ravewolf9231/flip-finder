@@ -226,21 +226,32 @@ def parse_search_page(page: str) -> list[SourceListing]:
 
 # -- adapter -------------------------------------------------------------------------
 
-class OxylabsDepop:
-    """A search adapter (like EbayClient) that reads Depop's own search page through Oxylabs."""
+def save_diagnostic(name: str, page: str) -> str | None:
+    """Keep a copy of a page the app couldn't read, so it can be checked and the reader fixed."""
+    try:
+        from ..settings import data_dir
 
-    platform = "depop"
-    exhaustive = False   # one page of results; a listing missing from it is not evidence it sold
+        folder = data_dir() / "diagnostics"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_text(page, encoding="utf-8", errors="replace")
+        return str(path)
+    except OSError:
+        return None
+
+
+class OxylabsClient:
+    """Loads one web page through Oxylabs' Web Scraper API (realtime, universal source)."""
 
     def __init__(self, username: str, password: str, *, http: HttpFn = _urllib_http, render: bool = True):
         self._auth = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
         self._http = http
         self.render = render
 
-    def fetch(self, url: str) -> str:
-        """The HTML of one Depop page, loaded by Oxylabs."""
+    def fetch(self, url: str, *, render: bool | None = None) -> str:
+        """The HTML of one page, loaded by Oxylabs."""
         body: dict[str, Any] = {"source": "universal", "url": url, "geo_location": "United States"}
-        if self.render:
+        if self.render if render is None else render:
             body["render"] = "html"
         status, payload = self._http(ENDPOINT, {"Authorization": self._auth, "Content-Type": "application/json",
                                                 "Accept": "application/json"}, json.dumps(body).encode())
@@ -260,18 +271,31 @@ class OxylabsDepop:
         r = results[0]
         code = r.get("status_code")
         if code and int(code) >= 400:
-            raise SourceError(f"Depop answered {code} through Oxylabs. Try again in a minute.")
+            raise SourceError(f"The site answered {code} through Oxylabs. Try again in a minute.")
         content = r.get("content")
         if not isinstance(content, str):
             content = json.dumps(content)
         return content
 
+
+class OxylabsDepop(OxylabsClient):
+    """A search adapter (like EbayClient) that reads Depop's own search page through Oxylabs."""
+
+    platform = "depop"
+    exhaustive = False   # one page of results; a listing missing from it is not evidence it sold
+
     def search(self, query: str, filters: SearchFilters) -> list[SourceListing]:
         page = self.fetch(search_url(query))
         items = parse_search_page(page)
-        if not items and "/products/" not in page:
-            raise SourceError("Oxylabs loaded the Depop page but it had no listings the app could read. Depop may "
-                              "have changed its page, or there are no results for that search.")
+        if not items and "/products/" in page:
+            saved = save_diagnostic("depop-search.html", page)
+            raise SourceError("Oxylabs loaded the Depop page but the app couldn't read its listings (Depop may have "
+                              "changed its page)." + (f" A copy was saved to {saved} to help fix it." if saved else ""))
+        if not items and not re.search(r"no results|couldn.t find|0 results", page, re.I):
+            saved = save_diagnostic("depop-search.html", page)
+            raise SourceError("Oxylabs loaded the Depop page but it had no listings the app could read (Depop may have "
+                              "blocked the request, or changed its page)."
+                              + (f" A copy was saved to {saved}." if saved else ""))
         out = []
         for item in items:
             if filters.max_price_cents is not None and item.price_cents > filters.max_price_cents:

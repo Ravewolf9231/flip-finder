@@ -37,6 +37,25 @@ when it starts (at most every 12 hours; turn it off in *Settings → Updates and
 - **Skip this version**: no reminders for that version. *Help → Check for updates* still offers it, and
   the next version is offered as usual.
 
+## No deals?
+
+The Deals tab says why, with a button for each fix (also *Help → Why are there no deals?* and
+`flipfinder doctor`). Deals need three things:
+
+1. **Somewhere to search.** eBay developer keys (free: developer.ebay.com → create a *Production*
+   keyset → App ID and Cert ID; if eBay shows the keyset as disabled, finish the step it asks for on that
+   page), or Depop through Oxylabs or Parallel.
+2. **Saved searches.** Pick starter ones in the setup assistant or add your own in the Searches tab.
+3. **Sold prices.** A deal is a listing priced well under what the same item sells for, so the app needs
+   recent sales to estimate profit. eBay's sold-price API needs eBay's approval, so either add some in
+   *Import → Sold prices*, or turn on **Collect eBay sold prices** (Settings → Depop, needs Oxylabs): each
+   search run reads the recent sales for each saved search from eBay's sold-items page, at most once a
+   week per search. It skips sales whose real price isn't shown (best offer accepted, price ranges).
+
+Problems from the last search stay on the Deals tab until the next run, instead of flashing past in the
+status bar. When the app can't read a Depop or eBay page, it saves a copy in
+`%APPDATA%\FlipFinder\diagnostics` so the reader can be fixed.
+
 ## First run (by hand)
 
 The setup assistant covers most of this. The rest, or if you skipped it:
@@ -221,6 +240,8 @@ pyinstaller packaging/flipfinder.spec
 | `sources/ebay_sell.py` | eBay seller sign-in, Inventory API publishing, prices, ending, traffic report |
 | `updater.py` | Checks GitHub releases, downloads and verifies the installer, runs it |
 | `quickstart.py`, `winsetup.py` | Setup assistant logic; start with Windows and closed-app searches |
+| `sources/ebay_sold_page.py` | Recent eBay sales from the sold-items page (via Oxylabs) |
+| `diagnose.py` | Why there are no deals, and which button fixes it |
 | `sources/oxylabs.py` | Depop's search page through Oxylabs' Web Scraper API, and the page parser |
 | `sources/parallel.py` | Depop listings through Parallel Shopping Search, Web Search, and Extract |
 | `ai.py` | Optional Claude listing opinion (structured output, photos) |

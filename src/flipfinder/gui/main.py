@@ -40,7 +40,7 @@ class RefreshWorker(QRunnable):
         try:
             conn = connect(self.db_path)
             try:
-                report = run_cycle(conn, build_adapters(conn))
+                report = run_cycle(conn, build_adapters(conn), sold_source=settings.ebay_sold_client(conn))
             finally:
                 conn.close()
         except Exception as e:  # report anything; never crash the app from the background
@@ -231,7 +231,8 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             sell_menu.addAction(a)
         help_menu = bar.addMenu("&Help")
-        for text, fn in (("Setup assistant…", self.setup_assistant), ("How to sell (guide)", self.show_guide),
+        for text, fn in (("Setup assistant…", self.setup_assistant), ("Why are there no deals?", self.why_no_deals),
+                         ("How to sell (guide)", self.show_guide),
                          ("Check for updates…", self.check_updates), ("About Flip Finder", self.about)):
             a = QAction(text, self)
             a.triggered.connect(fn)
@@ -273,6 +274,30 @@ class MainWindow(QMainWindow):
 
         if updater.due_for_check(self.conn):
             check(self, manual=False)
+
+    def fix(self, key: str) -> None:
+        """Buttons on the Deals tab's "why no deals" box."""
+        if key == "run":
+            self.start_refresh()
+        elif key == "setup":
+            self.setup_assistant()
+        elif key == "auto_comps":
+            settings.put(self.conn, "comps.oxylabs_ebay", 1)
+            self.status("Collecting eBay sold prices through Oxylabs…")
+            self.start_refresh()
+        else:
+            self.go(key)
+
+    def why_no_deals(self) -> None:
+        from ..diagnose import deal_issues
+        from .common import info
+
+        issues = deal_issues(self.conn)
+        if not issues:
+            info(self, "Everything deals need is set up. If the Deals tab is still thin, add more searches or "
+                       "raise their max prices.")
+            return
+        self.go("feed")
 
     def check_updates(self) -> None:
         from .updates import check
@@ -366,8 +391,10 @@ class MainWindow(QMainWindow):
         self.refreshing = False
         msg = (f"Searched {report.searches_run}: {report.listings_seen} listings, {report.gone} probably sold, "
                f"{len(report.alerts)} new deal(s).")
+        if report.comps_added:
+            msg += f" Added {report.comps_added} eBay sold price(s)."
         if report.errors:
-            msg += " Problems: " + " | ".join(report.errors[:3])
+            msg += " Problems: see the Deals tab."
         self.status(msg)
         self.refresh_all()
         if report.alerts and self.tray:

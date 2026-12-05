@@ -26,7 +26,7 @@ from .evaluate import Evaluator
 from .ingest import ingest_listings, sweep_gone
 from .matching import TitleParser
 from .sources.base import SearchFilters, SourceAdapter, SourceError
-from .timeutil import iso, now
+from .timeutil import days_ago, iso, now
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,7 @@ class CycleReport:
     scored: int = 0
     alerts: list[Alert] = field(default_factory=list)
     held_for_quiet_hours: int = 0
+    comps_added: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -102,14 +103,60 @@ def run_cycle(
     notify: Callable[[list[Alert]], None] | None = None,
     hash_images: bool = True,
     local_now: datetime | None = None,
+    sold_source=None,
 ) -> CycleReport:
     report = CycleReport()
+    try:
+        return _cycle(conn, adapters, report, notify=notify, hash_images=hash_images, local_now=local_now,
+                      sold_source=sold_source)
+    finally:
+        save_report(conn, report)
+
+
+def save_report(conn: sqlite3.Connection, report: CycleReport) -> None:
+    """Keep the last run's outcome, so the app can say why there are no deals."""
+    settings.put(conn, "refresh.last_report", json.dumps({
+        "at": iso(now()), "searches_run": report.searches_run, "listings_seen": report.listings_seen,
+        "alerts": len(report.alerts), "comps_added": report.comps_added, "errors": report.errors[:10]}))
+
+
+def last_report(conn: sqlite3.Connection) -> dict | None:
+    text = settings.get(conn, "refresh.last_report")
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
+def refresh_sold_comps(conn: sqlite3.Connection, source, searches, report: CycleReport, *,
+                       every_days: int = 7) -> None:
+    """Fetch recent eBay sales for each saved search (at most once a week each) and store them as comps."""
+    from .ingest import record_sold
+
+    for s in searches:
+        key = f"comps.fetched.{s['id']}"
+        last = settings.get(conn, key)
+        if last and last >= days_ago(every_days):
+            continue
+        try:
+            items = source.sold(s["query"])
+        except SourceError as e:
+            report.errors.append(f"Sold prices for {s['name']}: {e}")
+            continue
+        report.comps_added += record_sold(conn, "ebay", items, source="api")
+        settings.put(conn, key, iso(now()))
+
+
+def _cycle(conn, adapters, report, *, notify, hash_images, local_now, sold_source) -> CycleReport:
     parser = TitleParser.from_db(conn)
     searches = conn.execute(
         "SELECT s.*, p.code AS platform_code FROM saved_searches s LEFT JOIN platforms p ON p.id = s.platform_id "
         "WHERE s.active = 1"
     ).fetchall()
     hits: dict[int, set[int]] = {}
+    if sold_source is not None:
+        refresh_sold_comps(conn, sold_source, searches, report,
+                           every_days=settings.get_int(conn, "comps.refresh_days", 7))
 
     for s in searches:
         opts = json.loads(s["filters_json"] or "{}")

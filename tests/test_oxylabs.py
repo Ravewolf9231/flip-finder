@@ -95,7 +95,7 @@ def test_search_sends_the_depop_page_to_oxylabs_and_filters():
 @pytest.mark.parametrize("http,msg", [
     (fake_http(status=401), "username or password"),
     (fake_http(status=500), r"failed \(500\)"),
-    (fake_http(code=403), "Depop answered 403"),
+    (fake_http(code=403), "site answered 403"),
     (fake_http(content="<html>nothing here</html>"), "no listings the app could read"),
 ])
 def test_errors_are_explained(http, msg):

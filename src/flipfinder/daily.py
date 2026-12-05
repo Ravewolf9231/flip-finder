@@ -147,9 +147,13 @@ def todos(conn: sqlite3.Connection, *, at: str | None = None, limit: int = 40) -
         out.append(Todo(5, "Check platform fees", f"Fees for {names} haven't been verified in 6 months. Check each "
                         "platform's fee page and press 'Mark verified today'.", "settings"))
 
-    no_comps = conn.execute("SELECT COUNT(*) FROM sold_comps WHERE sold_at >= ?", (days_ago(90),)).fetchone()[0]
-    if no_comps < 10:
-        out.append(Todo(3, "Add sold prices", f"Only {no_comps} sold comp(s) from the last 90 days. Scores, pricing "
-                        "tips, and the coach all improve with more. Import → Sold prices.", "import"))
+    from .diagnose import deal_issues
+
+    for issue in deal_issues(conn):
+        if issue.level == "blocker" or "sold price" in issue.title:
+            tab = {"run": "feed", "setup": "searches", "auto_comps": "feed"}.get(issue.actions[0][1],
+                                                                               issue.actions[0][1]) \
+                if issue.actions else "feed"
+            out.append(Todo(1 if issue.level == "blocker" else 3, issue.title, issue.detail, tab))
     out.sort(key=lambda t: t.priority)
     return out[:limit]

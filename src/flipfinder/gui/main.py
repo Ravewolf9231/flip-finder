@@ -163,7 +163,13 @@ class MainWindow(QMainWindow):
 
     def go(self, where: str, ref: int | None = None) -> None:
         """Jump to a tab (and an item in it). where: a tab key, or sell_listing."""
-        key = "sell" if where == "sell_listing" else where
+        if where == "sell_wizard" and ref is not None:
+            from .wizard import SellWizard
+
+            SellWizard(self, ref).exec()
+            self.refresh_all()
+            return
+        key = "sell" if where in ("sell_listing", "sell_wizard") else where
         page = self.pages.get(key)
         if page is None:
             return
@@ -207,12 +213,37 @@ class MainWindow(QMainWindow):
             a = QAction(f"Go to {label.replace('&&', '&')}", self)
             a.triggered.connect(lambda _=False, k=key: self.go(k))
             view.addAction(a)
+        sell_menu = bar.addMenu("&Sell")
+        for text, fn in (("Sell an item step by step…", lambda: self.sell.open_wizard()),
+                         ("How to sell (guide)", self.show_guide)):
+            a = QAction(text, self)
+            a.triggered.connect(fn)
+            sell_menu.addAction(a)
         tools = bar.addMenu("&Tools")
         for text, fn in (("Search for deals now", self.start_refresh), ("Find on Depop (via Parallel)…", self.depop_research),
                          ("Sync eBay listing stats", self.sell.sync_ebay)):
             a = QAction(text, self)
             a.triggered.connect(fn)
             tools.addAction(a)
+
+    def show_guide(self) -> None:
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser, QVBoxLayout
+
+        from ..guide import guide_html
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("How to sell")
+        dlg.resize(760, 720)
+        v = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setHtml(guide_html())
+        v.addWidget(view)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dlg.reject)
+        start = buttons.addButton("Sell step by step", QDialogButtonBox.ButtonRole.AcceptRole)
+        start.clicked.connect(lambda: (dlg.accept(), self.sell.open_wizard()))
+        v.addWidget(buttons)
+        dlg.exec()
 
     def customize(self) -> None:
         CustomizeDialog(self).exec()

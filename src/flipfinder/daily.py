@@ -21,7 +21,7 @@ class Todo:
     priority: int        # 1 = do first
     title: str
     detail: str
-    tab: str             # where to do it: sell (ref = purchase), sell_listing (ref = listing), tracker, settings, import
+    tab: str             # where: sell_wizard or sell (ref = purchase), sell_listing (ref = listing), tracker, ...
     ref: int | None = None
 
 
@@ -110,12 +110,13 @@ def todos(conn: sqlite3.Connection, *, at: str | None = None, limit: int = 40) -
             continue
         if r["photo_count"] == 0:
             out.append(Todo(1 if age >= 7 else 2, f"Photograph: {r['title']}",
-                            f"In hand {age} day(s), no photos yet. Photos come first; then the Sell tab drafts the "
-                            "listing for you.", "tracker", r["id"]))
+                            f"In hand {age} day(s), no photos yet. Double-click to start: the steps begin with "
+                            "photos, then the app drafts the listing for you.", "sell_wizard", r["id"]))
         else:
             out.append(Todo(1 if age >= 7 else 2, f"List: {r['title']}",
                             f"Photos ready{', draft started' if r['draft_count'] else ''}. In hand {age} day(s); "
-                            f"{_money(r['cost_basis_cents'])} tied up.", "sell", r["id"]))
+                            f"{_money(r['cost_basis_cents'])} tied up. Double-click to list it step by step.",
+                            "sell_wizard", r["id"]))
 
     for listing in active_listings(conn, at=at):
         health = listing_health(conn, listing, at=at)

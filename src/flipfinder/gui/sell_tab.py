@@ -53,6 +53,40 @@ def tips_html(tips: list[coach.Tip], *, header: str = "") -> str:
     return "".join(parts)
 
 
+def steps_html(conn, d: selling.Draft) -> str:
+    """The draft's progress through the selling steps, as a checklist."""
+    from .. import guide
+
+    rows = []
+    for i, st in enumerate(guide.progress(conn, d), 1):
+        mark, color = ("✓", "#1e8e5a") if st.done else (("○", "#c27c0e") if st.required else ("◌", "#8a8d93"))
+        rows.append(f"<p style='margin:4px 0'><span style='color:{color};font-size:14pt'>{mark}</span> "
+                    f"<b>{i}. {html.escape(st.title)}</b><br><span style='color:gray'>&nbsp;&nbsp;&nbsp;&nbsp;"
+                    f"{html.escape(st.note)}</span></p>")
+    ready = guide.ready_to_post(guide.progress(conn, d))
+    head = ("<p style='color:#1e8e5a'><b>Ready to post.</b> Use Publish to eBay or Copy &amp; open site.</p>"
+            if ready else "<p><b>Steps to sell this item.</b> Sell step by step walks you through the open ones.</p>")
+    return head + "".join(rows)
+
+
+def ship_steps_dialog(parent, title: str, platform_name: str) -> None:
+    from .. import guide
+
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Sold! Here's how to ship it")
+    dlg.resize(620, 480)
+    v = QVBoxLayout(dlg)
+    view = QTextBrowser()
+    view.setHtml(f"<h3>{html.escape(title)} sold on {html.escape(platform_name)}</h3><ol>"
+                 + "".join(f"<li style='margin-bottom:6px'>{html.escape(x)}</li>" for x in guide.WHEN_IT_SELLS[1:])
+                 + "</ol>")
+    v.addWidget(view)
+    ok = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+    ok.accepted.connect(dlg.accept)
+    v.addWidget(ok)
+    dlg.exec()
+
+
 class _WorkerSignals(QObject):
     done = Signal(object)
     failed = Signal(str)
@@ -97,11 +131,20 @@ class SellTab(QWidget):
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
-        lv.addWidget(QLabel("<b>Ready to list</b> (in hand, not listed anywhere)"))
+        self.start_steps = QPushButton("Sell step by step…")
+        self.start_steps.setProperty("primary", True)
+        self.start_steps.setMinimumHeight(40)
+        self.start_steps.setToolTip("Walks you through photos, details, measurements, price, words, where to sell, "
+                                    "and posting, one screen at a time.")
+        self.start_steps.clicked.connect(self.open_wizard)
+        lv.addWidget(self.start_steps)
+        lv.addWidget(QLabel("<b>Ready to list</b> (in hand, not listed anywhere). Double-click to sell step by step."))
         self.inventory = DataTable(["Item", "Photos", "Draft", "Days"], stretch=0)
         self.inventory.itemSelectionChanged.connect(self.pick_item)
+        self.inventory.doubleClicked.connect(lambda *_: self.open_wizard())
         lv.addWidget(self.inventory, 2)
-        row, _ = button_row(("Add photos…", self.add_photos), ("Set photo type…", self.set_photo_kind))
+        row, _ = button_row(("Add photos…", self.add_photos), ("Set photo type…", self.set_photo_kind),
+                            ("How to sell", lambda: self.app.show_guide()))
         lv.addLayout(row)
         lv.addWidget(QLabel("<b>Live listings</b>"))
         self.live = DataTable(["Item", "Where", "Price", "Days", "Views", "Likes", "Health"], stretch=0)
@@ -230,6 +273,8 @@ class SellTab(QWidget):
         self.score.setTextFormat(Qt.TextFormat.RichText)
         rv.addWidget(self.score)
         self.coach_tabs = QTabWidget()
+        self.steps_view = QTextBrowser()
+        self.coach_tabs.addTab(self.steps_view, "Steps")
         self.tips = QTextBrowser()
         self.tips.setOpenExternalLinks(True)
         self.coach_tabs.addTab(self.tips, "Tips")
@@ -421,6 +466,7 @@ class SellTab(QWidget):
             self.tips.setHtml(f"<p>Couldn't review the draft: {html.escape(str(e))}</p>")
             return
         self._last_review = r
+        self.steps_view.setHtml(steps_html(self.app.conn, d))
         color = _score_color(r.score)
         self.score.setText(f"<span style='font-size:28pt;color:{color}'><b>{r.score}</b></span>"
                            f"<span style='color:gray'> / 100 listing score</span>")
@@ -442,6 +488,24 @@ class SellTab(QWidget):
             (str(o.your_sales), o.your_sales),
             ("" if o.your_avg_days is None else f"{o.your_avg_days:.0f}", o.your_avg_days), o.note,
         ]) for o in r.platforms)
+
+    def open_wizard(self) -> None:
+        from .wizard import SellWizard
+
+        pid = self.draft.purchase_id if self.draft else self.inventory.selected_id()
+        if pid is None:
+            rows = [r for r in selling.unlisted_inventory(self.app.conn) if r["status"] == "in_hand"]
+            if not rows:
+                info(self, "Nothing waiting to be listed. Add what you bought with Tracker → Add purchase (or the "
+                     "Today tab), then come back here.")
+                return
+            pid = rows[0]["id"]
+        if self.draft:
+            self.save(quiet=True)
+        platform = self.draft.platform if self.draft and self.draft.purchase_id == pid else None
+        SellWizard(self.app, pid, platform).exec()
+        self._clear_editor("<b>Select an item to edit its listing here</b>, or use Sell step by step.")
+        self.refresh()
 
     def use_suggested_title(self) -> None:
         if self._last_review and self._last_review.suggested_title:
@@ -763,9 +827,15 @@ class SellTab(QWidget):
 
     def record_sale(self) -> None:
         l = self._listing()
-        if l:
-            self.app.tracker.sold(pid=l.purchase_id, platform=l.platform, price=l.price_cents)
-            self.app.refresh_all()
+        if l is None:
+            return
+        before = self.app.conn.execute("SELECT 1 FROM sales WHERE purchase_id = ?", (l.purchase_id,)).fetchone()
+        self.app.tracker.sold(pid=l.purchase_id, platform=l.platform, price=l.price_cents)
+        sold_now = not before and self.app.conn.execute("SELECT 1 FROM sales WHERE purchase_id = ?",
+                                                        (l.purchase_id,)).fetchone()
+        self.app.refresh_all()
+        if sold_now:
+            ship_steps_dialog(self, l.title, l.platform_name)
 
 
 # ---------------------------------------------------------------------------
@@ -812,9 +882,10 @@ class TodayTab(QWidget):
         layout.addWidget(self.tip)
         row, buttons = button_row(("Add purchase…", lambda: self.app.tracker.add()),
                                   ("Search for deals now", lambda: self.app.start_refresh()),
-                                  ("Start listing", lambda: self.app.go("sell")),
+                                  ("Sell step by step", lambda: self.app.sell.open_wizard()),
+                                  ("How to sell", lambda: self.app.show_guide()),
                                   ("Refresh", self.refresh))
-        buttons["Start listing"].setProperty("primary", True)
+        buttons["Sell step by step"].setProperty("primary", True)
         layout.addLayout(row)
         self._todos: dict[int, daily.Todo] = {}
 
@@ -840,8 +911,8 @@ class TodayTab(QWidget):
         self.goal.setRange(0, max(1, s.weekly_goal))
         self.goal.setValue(min(s.listed_this_week, s.weekly_goal))
         self.goal.setFormat(f"{s.listed_this_week} of {s.weekly_goal}")
-        where = {"sell": "Sell", "sell_listing": "Sell", "tracker": "Tracker", "settings": "Settings", "import": "Import",
-                 "deals": "Deals"}
+        where = {"sell": "Sell", "sell_listing": "Sell", "sell_wizard": "Sell step by step", "tracker": "Tracker",
+                 "settings": "Settings", "import": "Import", "deals": "Deals"}
         self._todos = {i: t for i, t in enumerate(items)}
         mark = {1: "●●●", 2: "●●", 3: "●", 4: "", 5: ""}
         self.todo.set_rows((i, [(mark.get(t.priority, ""), t.priority), t.title, t.detail, where.get(t.tab, t.tab)])

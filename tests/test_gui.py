@@ -129,3 +129,85 @@ def test_sell_today_and_customize(qapp, tmp_path):
     finally:
         w._quitting = True
         w.close()
+
+
+def test_sell_step_by_step(qapp, tmp_path, monkeypatch):
+    from PIL import Image
+
+    from flipfinder.gui import sell_tab, wizard
+    from flipfinder.tracker import add_photo
+
+    db = str(tmp_path / "wiz.db")
+    c = connect(db)
+    init_db(c)
+    record_sold(c, "ebay", [SoldItem(f"s{i}", "Carhartt Detroit Jacket Blanket Lined L", p, days_ago(i + 1))
+                            for i, p in enumerate([9000, 9500, 10000, 11000])])
+    pid = record_purchase(c, title="carhartt detroit jacket L", price_cents=2500)
+    nxt = record_purchase(c, title="levis 501 jeans 32x30", price_cents=900)
+    img = tmp_path / "front.jpg"
+    Image.new("RGB", (1200, 1200), (140, 140, 140)).save(img)
+    add_photo(c, pid, img)
+    c.close()
+
+    from flipfinder.gui.main import MainWindow
+
+    opened = []
+    monkeypatch.setattr(wizard.SellWizard, "exec", lambda self: opened.append(self.draft.purchase_id) or 0)
+    w = MainWindow(db)
+    try:
+        # Today's to-dos and the Sell tab both lead into the wizard
+        w.today.refresh()
+        from flipfinder import daily
+
+        todo = next(t for t in daily.todos(w.conn) if t.ref == pid)
+        assert todo.tab == "sell_wizard"
+        w.go("sell_wizard", pid)
+        w.sell.focus_purchase(pid)
+        w.sell.open_wizard()
+        assert opened == [pid, pid]
+        assert "Take the photos" in w.sell.steps_view.toPlainText()
+
+        wiz = wizard.SellWizard(w, pid)
+        assert wiz.stack.currentIndex() == wizard.PAGES.index("photos")   # one photo, no tag yet
+        assert "Step 1 of 7" in wiz.heading.text()
+        for i in range(len(wizard.PAGES)):
+            wiz.go(i)
+        wiz.go(wizard.PAGES.index("details"))
+        wiz.brand.setText("Carhartt")
+        wiz.color.setText("Brown")
+        wiz.go(wizard.PAGES.index("price"))
+        assert wiz.price_options["market"].isVisible() or wiz.price_options["market"].text()
+        wiz.custom_price.setText("88")
+        wiz._price_changed()
+        assert "profit" in wiz.payout.text()
+        wiz.go(wizard.PAGES.index("words"))
+        assert wiz.draft.price_cents == 8800
+        assert wiz.title.text()
+
+        wiz.go(wizard.PAGES.index("where"))
+        wiz._switch_platform("poshmark")
+        assert wiz.draft.platform == "poshmark" and wiz.draft.price_cents == 8800 and wiz.draft.color == "Brown"
+        wiz.go(wizard.PAGES.index("post"))
+        assert "Posting on Poshmark" in wiz.post_steps.toPlainText()
+        assert wiz.publish.isHidden()
+        wiz.link.setText("https://poshmark.com/listing/x")
+        wiz._posted()
+        assert wiz.listed and wiz.stack.currentIndex() == wizard.PAGES.index("done")
+        assert w.conn.execute("SELECT status FROM purchases WHERE id = ?", (pid,)).fetchone()[0] == "listed"
+        wiz._another()
+        assert opened[-1] == nxt
+
+        # recording the sale shows the shipping steps
+        shown = []
+        monkeypatch.setattr(sell_tab, "ship_steps_dialog", lambda *a: shown.append(a))
+        from flipfinder.tracker import record_sale
+
+        monkeypatch.setattr(w.tracker, "sold", lambda pid, platform, price: record_sale(
+            w.conn, pid, platform_code=platform, sale_price_cents=price))
+        w.sell.refresh()
+        w.sell.live.selectRow(0)
+        w.sell.record_sale()
+        assert shown and shown[0][2] == "Poshmark"
+    finally:
+        w._quitting = True
+        w.close()

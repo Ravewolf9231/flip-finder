@@ -65,6 +65,29 @@ Run `flipfinder-cli.exe doctor` to see what's set up.
 | Import | Poshmark, Depop, Mercari, Grailed, Vinted listings (quick add or CSV), sold comps, brand dictionary. |
 | Settings | eBay keys, profit assumptions, fee table, shipping rates. |
 
+## How to sell, step by step
+
+Press **Sell step by step** (Sell tab, Today tab, or the *Sell* menu), or double-click an item under
+*Ready to list*. One screen per step, each checked off as you go:
+
+1. **Take the photos**: a shot list (front, back, brand tag, size tag, close-ups, flaws, measurements). Add
+   them, mark which is the tag or a flaw, drag to reorder. The first photo is the cover.
+2. **Fill in the details**: brand, size, color, item type, department, condition.
+3. **Measure it**: the right measurements for the item type (pit to pit and length for tops; waist and
+   inseam for jeans), with how to take each one.
+4. **Set the price**: pick *sell fast*, *typical*, or *top end* from your sold comps, or type your own. It
+   shows what you'd get paid after fees and the label, and your profit.
+5. **Title and description**: written for you from the details, with words buyers search for. Edit freely.
+6. **Choose where to sell**: your payout on each platform side by side. Switching keeps your work.
+7. **Post it**: numbered steps for that platform's sell form. On eBay, *Publish to eBay* posts it for
+   you. Elsewhere, *Copy listing & open site* copies the text and opens the sell page. Paste the link and
+   press *I posted it*.
+
+Then it shows what to do after posting and when it sells (packing and shipping), and offers the next
+item. *Save and finish later* keeps everything. The Sell tab's *Steps* panel shows the same checklist for
+whatever draft is open. *Sell → How to sell (guide)* has the whole guide with posting steps for every
+platform. When you record a sale, the app shows the shipping steps.
+
 ## Selling and the listing coach
 
 Every tip says where it comes from, so you can judge it:

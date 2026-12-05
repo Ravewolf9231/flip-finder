@@ -7,12 +7,14 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon, QTabWidget
 
 from .. import settings
 from ..db import connect, init_db
 from .common import dollars
+from . import theme
+from .sell_tab import CustomizeDialog, DepopResearchDialog, SellTab, TodayTab
 from .tabs import CartTab, DealsTab, FeedTab, HotTab, ImportTab, SearchesTab, SettingsTab, TrackerTab
 
 ICON = Path(__file__).with_name("icon.png")
@@ -61,6 +63,7 @@ class MainWindow(QMainWindow):
         self.resize(1400, 860)
 
         self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
         self.feed = FeedTab(self)
         self.hot = HotTab(self)
         self.cart_tab = CartTab(self)
@@ -68,13 +71,21 @@ class MainWindow(QMainWindow):
         self.tracker = TrackerTab(self)
         self.searches = SearchesTab(self)
         self.importer = ImportTab(self)
+        self.sell = SellTab(self)
+        self.today = TodayTab(self)
         self.settings_tab = SettingsTab(self)
-        for widget, label in ((self.feed, "Deals"), (self.hot, "Hot && cheap"), (self.cart_tab, "Cart"),
-                              (self.deals, "Promotions"), (self.tracker, "Tracker"), (self.searches, "Searches"),
-                              (self.importer, "Import"), (self.settings_tab, "Settings")):
-            self.tabs.addTab(widget, label)
-        self.tabs.currentChanged.connect(lambda _: self.tabs.currentWidget().refresh())
+        self.pages = {"today": self.today, "feed": self.feed, "hot": self.hot, "sell": self.sell,
+                      "cart": self.cart_tab, "deals": self.deals, "tracker": self.tracker, "searches": self.searches,
+                      "import": self.importer, "settings": self.settings_tab}
+        self.prefs = theme.load(self.conn)
+        self._laying_out = False
+        self.layout_tabs()
+        self.tabs.currentChanged.connect(self._tab_changed)
         self.setCentralWidget(self.tabs)
+        self._build_menu()
+        start = self.prefs.last_tab if self.prefs.start_tab == "last" else self.prefs.start_tab
+        if start in self.pages and self.tabs.indexOf(self.pages[start]) >= 0:
+            self.tabs.setCurrentWidget(self.pages[start])
 
         self.tray: QSystemTrayIcon | None = None
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -111,6 +122,118 @@ class MainWindow(QMainWindow):
     def refresh_all(self) -> None:
         for i in range(self.tabs.count()):
             self.tabs.widget(i).refresh()
+
+    # -- layout and look -------------------------------------------------------
+
+    def layout_tabs(self) -> None:
+        """Show the tabs the preferences ask for, in their order."""
+        self._laying_out = True
+        try:
+            current = self.tabs.currentWidget()
+            labels = dict(theme.TABS)
+            self.tabs.clear()
+            for key in self.prefs.visible_tabs():
+                self.tabs.addTab(self.pages[key], labels[key])
+            if current is not None and self.tabs.indexOf(current) >= 0:
+                self.tabs.setCurrentWidget(current)
+        finally:
+            self._laying_out = False
+
+    def apply_prefs(self, prefs: "theme.Prefs") -> None:
+        self.prefs = prefs
+        app = QApplication.instance()
+        if app is not None:
+            theme.apply(app, prefs)
+        self.layout_tabs()
+        if hasattr(self, "simple_action"):
+            self.simple_action.setChecked(prefs.simple_mode)
+            for act in self.theme_actions.actions():
+                act.setChecked(act.data() == prefs.theme)
+
+    def _tab_changed(self, _index: int) -> None:
+        if self._laying_out:
+            return
+        widget = self.tabs.currentWidget()
+        if widget is None:
+            return
+        widget.refresh()
+        key = next((k for k, w in self.pages.items() if w is widget), None)
+        if key:
+            settings.put(self.conn, "ui.last_tab", key)
+
+    def go(self, where: str, ref: int | None = None) -> None:
+        """Jump to a tab (and an item in it). where: a tab key, or sell_listing."""
+        key = "sell" if where == "sell_listing" else where
+        page = self.pages.get(key)
+        if page is None:
+            return
+        if self.tabs.indexOf(page) < 0:  # hidden: show it for now
+            self.tabs.addTab(page, dict(theme.TABS)[key])
+        self.tabs.setCurrentWidget(page)
+        if ref is not None:
+            if where == "sell_listing":
+                self.sell.focus_listing(ref)
+            elif where == "sell":
+                self.sell.focus_purchase(ref)
+            elif where == "tracker":
+                for r in range(self.tracker.table.rowCount()):
+                    item = self.tracker.table.item(r, 0)
+                    if item and item.data(Qt.ItemDataRole.UserRole) == ref:
+                        self.tracker.table.selectRow(r)
+                        break
+
+    def _build_menu(self) -> None:
+        bar = self.menuBar()
+        view = bar.addMenu("&View")
+        act = QAction("Customize look && layout…", self)
+        act.setShortcut(QKeySequence("Ctrl+,"))
+        act.triggered.connect(self.customize)
+        view.addAction(act)
+        self.simple_action = QAction("Simple mode", self, checkable=True)
+        self.simple_action.setChecked(self.prefs.simple_mode)
+        self.simple_action.toggled.connect(self._toggle_simple)
+        view.addAction(self.simple_action)
+        themes = view.addMenu("Theme")
+        self.theme_actions = QActionGroup(self)
+        for key, label in (("system", "Match Windows"), ("light", "Light"), ("dark", "Dark")):
+            a = QAction(label, self, checkable=True)
+            a.setData(key)
+            a.setChecked(self.prefs.theme == key)
+            a.triggered.connect(lambda _=False, k=key: self._set_theme(k))
+            self.theme_actions.addAction(a)
+            themes.addAction(a)
+        view.addSeparator()
+        for key, label in theme.TABS:
+            a = QAction(f"Go to {label.replace('&&', '&')}", self)
+            a.triggered.connect(lambda _=False, k=key: self.go(k))
+            view.addAction(a)
+        tools = bar.addMenu("&Tools")
+        for text, fn in (("Search for deals now", self.start_refresh), ("Find on Depop (via Parallel)…", self.depop_research),
+                         ("Sync eBay listing stats", self.sell.sync_ebay)):
+            a = QAction(text, self)
+            a.triggered.connect(fn)
+            tools.addAction(a)
+
+    def customize(self) -> None:
+        CustomizeDialog(self).exec()
+        self.prefs = theme.load(self.conn)
+        self.apply_prefs(self.prefs)
+        self.refresh_all()
+
+    def _toggle_simple(self, on: bool) -> None:
+        if on == self.prefs.simple_mode:
+            return
+        self.prefs.simple_mode = on
+        theme.save(self.conn, self.prefs)
+        self.apply_prefs(self.prefs)
+
+    def _set_theme(self, key: str) -> None:
+        self.prefs.theme = key
+        theme.save(self.conn, self.prefs)
+        self.apply_prefs(self.prefs)
+
+    def depop_research(self) -> None:
+        DepopResearchDialog(self).exec()
 
     def schedule_refresh(self) -> None:
         self.timer.start(settings.get_int(self.conn, "refresh.hours", 3) * 3_600_000)
@@ -191,6 +314,7 @@ def main(db_path: str | None = None) -> int:
     app.setWindowIcon(QIcon(str(ICON)))
     app.setQuitOnLastWindowClosed(False)
     window = MainWindow(db_path or str(settings.default_db_path()))
+    theme.apply(app, window.prefs)
     window.show()
     return app.exec()
 

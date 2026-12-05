@@ -129,7 +129,9 @@ def run_cycle(
             except SourceError as e:
                 report.errors.append(f"{s['name']} on {code}: {e}")
                 continue
-            ids = ingest_listings(conn, code, found, query_key=f"search:{s['id']}", page_limit=filters.limit,
+            # Only exhaustive sources can mark runs complete; a sample (Parallel) never implies a sale.
+            page_limit = filters.limit if getattr(adapter, "exhaustive", True) else None
+            ids = ingest_listings(conn, code, found, query_key=f"search:{s['id']}", page_limit=page_limit,
                                   parser=parser)
             hits.setdefault(s["id"], set()).update(ids)
             report.searches_run += 1
@@ -187,4 +189,9 @@ def build_adapters(conn: sqlite3.Connection) -> dict[str, SourceAdapter]:
         from .sources.ebay import EbayClient
 
         adapters["ebay"] = EbayClient(*creds, sandbox=settings.get_int(conn, "ebay.sandbox", 0) == 1)
+    parallel_key = settings.get_parallel_key()
+    if parallel_key and settings.get_int(conn, "parallel.depop", 1) == 1:
+        from .sources.parallel import ParallelDepop
+
+        adapters["depop"] = ParallelDepop(parallel_key, max_results=settings.get_int(conn, "parallel.max_results", 20))
     return adapters

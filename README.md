@@ -1,7 +1,8 @@
 # Flip Finder
 
 A Windows app that finds underpriced clothing and gear, estimates resale profit from real sold prices,
-and tracks your flips for taxes. It ranks deals; you decide what to buy.
+helps you list and sell what you buy, and tracks your flips for taxes. It ranks deals and coaches
+listings; you decide what to buy and what to post.
 
 ## Install
 
@@ -36,10 +37,25 @@ Your data lives in `%APPDATA%\FlipFinder` (database and purchase photos). Back t
 The app keeps searching every few hours while it runs in the system tray, and shows a Windows
 notification for new deals outside quiet hours.
 
+Optional, for selling and Depop:
+
+6. **Settings → Sell on eBay.** To publish listings from the app: in your eBay developer account, create a
+   RuName (User Tokens page), paste it, enter your ship-from ZIP, press *Connect…*, sign in to eBay, and
+   paste back the address eBay shows. Then *Load policies* and pick your shipping, payment, and return
+   policies (create them at ebay.com/bp/manage if you have none).
+7. **Settings → Depop via Parallel.** Paste your Parallel API key (platform.parallel.ai). Saved searches
+   then include Depop, and *Tools → Find on Depop* searches on demand. Each search is billed by Parallel.
+8. **Settings → AI listing review.** For Claude's opinion on a listing: run `ant auth login` once (Anthropic's
+   command-line tool), or set `ANTHROPIC_API_KEY`, or paste a key. Each opinion is a paid API call.
+
+Run `flipfinder-cli.exe doctor` to see what's set up.
+
 ## Tabs
 
 | Tab | What it does |
 |---|---|
+| Today | Your daily list: what to photograph, list, reprice, or follow up on, in order. Profit this month, cash tied up in inventory, a weekly listing goal, and a tip. Double-click a to-do to go there. |
+| Sell | Pick an item and the app drafts the listing (title, price from comps, description template, photos). A live coach scores it 0-100 and says what to fix. *Where to sell* compares your payout on each platform. Publish to eBay directly, or copy the text and open Poshmark, Depop, Mercari, Grailed, or Vinted to paste it. Live listings show days listed, views, likes, and a health check (fresh, ok, slow, stale) with what to do next. |
 | Deals | Every active listing scored 0-100, with profit, ROI, comps, and risk flags. Buttons for Google Lens, eBay sold search, cart, and logging a purchase. |
 | Hot & cheap | Models selling fast right now with listings well below their median and still profitable. |
 | Cart | Finds the cheapest way to buy what's in the cart: applies your promotions, combined shipping, and the same item listed elsewhere. |
@@ -48,6 +64,38 @@ notification for new deals outside quiet hours.
 | Searches | Saved searches, quiet hours, refresh interval. |
 | Import | Poshmark, Depop, Mercari, Grailed, Vinted listings (quick add or CSV), sold comps, brand dictionary. |
 | Settings | eBay keys, profit assumptions, fee table, shipping rates. |
+
+## Selling and the listing coach
+
+Every tip says where it comes from, so you can judge it:
+
+- **your sold comps (n)**: the sales of matching items you've imported or the app recorded. Price ranges
+  (quick sale = 25th percentile, typical = median, top end = 75th), words common in sold titles that your
+  title lacks, which weekday they sold, how often they sold with free shipping, and whether cheaper ones
+  sold faster.
+- **your sales**: your own history in the app: days to sell on each platform, how far below the first list
+  price your sales closed, and how many views your sold items had.
+- **your listing stats**: views, likes, offers, and (on eBay) search impressions you enter or sync. The
+  coach uses them to tell "buyers can't find it" (low impressions: title, keywords, item specifics) from
+  "they find it but don't click" (low click-through: cover photo, price) from "they look but don't buy"
+  (views without likes or offers: price, flaws, measurements).
+- **photo check**: measured from your photo files: size, brightness, sharpness, and cover-photo shape.
+- **platform rule** and **platform feature**: published limits (eBay titles are 80 characters) and tools
+  like Poshmark's Offer to Likers.
+- **common practice**: widely used reseller advice the app hasn't measured for you. It's labeled so.
+
+The app doesn't have outside market data beyond what you give it. More comps means better advice.
+
+**AI opinion (optional).** Sends the draft, its comps summary, and up to 5 photos to Claude, which returns
+an attention score, alternative titles, a rewritten description, photo notes, and questions buyers would
+still have. Server-side fallbacks are on: if the model declines, Anthropic's API retries on its
+recommended fallback model in the same call. Treat it as a second opinion, not data.
+
+## Customize
+
+*View → Customize look & layout* (Ctrl+,) or *Settings → Look and layout*: light, dark, or match Windows;
+accent color; text size; compact to spacious rows; which tabs show and in what order; which tab opens
+first. **Simple mode** (View menu) shows only Today, Deals, Sell, Tracker, and Settings.
 
 ## How the numbers work
 
@@ -70,6 +118,8 @@ notification for new deals outside quiet hours.
 
 ```
 flipfinder run                                    # one search cycle; prints alerts
+flipfinder today                                  # today's to-do list
+flipfinder doctor                                 # what's set up and what's missing
 flipfinder profit --platform ebay --buy 25 --comps 70,80,85,95,110 --ship-charged 9 --label 8.50 --max-buy --min-profit 20
 flipfinder import-listings poshmark listings.csv
 flipfinder import-comps ebay sold.csv --source terapeak
@@ -83,6 +133,15 @@ To search while the app is closed, add a Windows Task Scheduler task that runs
 
 - **Poshmark, Depop, Mercari, Grailed, and Vinted** have no public API, so the app doesn't visit
   them. You bring listings in by quick add or CSV. Scraping them would break their terms.
+- **Depop through Parallel:** Parallel's web services find Depop listings, so the app never loads Depop
+  itself. Results are a sample, not every listing, so a Depop item missing from a search is never counted
+  as sold. Prices marked * were read from page text; open the link to confirm. Check that your use fits
+  Depop's and Parallel's terms.
+- **Listing for you** works on eBay only (its Sell APIs). Other platforms get copy-and-open: the app copies
+  the listing and opens the sell page; you paste, post, and press *Mark listed*.
+- **The eBay selling code (publish, price changes, ending, traffic stats) and the Parallel adapter** are
+  tested against their documented formats with fake servers, not live accounts. Try one listing first.
+- **Platform limits** (title length, photo counts) change; the coach's numbers are as of this version.
 - **The eBay adapter is tested against eBay's documented response format, not live eBay**, because the
   keys weren't available while building it. Use *Test connection* on first run.
 - **Brand sale pages:** add their promotions in the Promotions tab and the items through quick add.
@@ -107,5 +166,11 @@ pyinstaller packaging/flipfinder.spec
 | `ingest.py`, `hot.py`, `dedupe.py` | Snapshots, sold detection, hot & cheap, photo duplicates |
 | `deals.py` | Promotion rules and cart optimizer |
 | `tracker.py`, `imports.py` | Purchases, sales, tax export, CSV imports |
+| `selling.py`, `coach.py` | Listing drafts, live listings, stats; the listing coach and listing health |
+| `sources/ebay_sell.py` | eBay seller sign-in, Inventory API publishing, prices, ending, traffic report |
+| `sources/parallel.py` | Depop listings through Parallel Shopping Search, Web Search, and Extract |
+| `ai.py` | Optional Claude listing opinion (structured output, photos) |
+| `daily.py` | Today: to-dos, snapshot, tip of the day |
+| `db/migrations/` | Schema upgrades applied to existing databases on start |
 | `alerts.py` | Saved searches, refresh cycle, quiet hours |
-| `gui/` | PySide6 app |
+| `gui/` | PySide6 app (`sell_tab.py`: Sell, Today, Customize, Depop search; `theme.py`: look and layout) |

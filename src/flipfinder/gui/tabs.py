@@ -616,13 +616,13 @@ class TrackerTab(QWidget):
             list_item(self.app.conn, pid, v["platform"], v["price"], url=v["url"], listed_at=v["date"])
             self.refresh()
 
-    def sold(self) -> None:
-        pid = self._pid()
+    def sold(self, pid: int | None = None, platform: str | None = None, price: int | None = None) -> None:
+        pid = pid if pid is not None else self._pid()
         if pid is None:
             return
         v = ask(self, "Record sale", [
-            ("platform", "Sold on", "choice", "ebay", platforms(self.app.conn)),
-            ("price", "Sale price", "money", None),
+            ("platform", "Sold on", "choice", platform or "ebay", platforms(self.app.conn)),
+            ("price", "Sale price", "money", price),
             ("ship", "Shipping the buyer paid", "money", 0),
             ("fees", "Platform fees (blank = estimate)", "money", None),
             ("label", "Shipping label cost", "money", 0),
@@ -785,6 +785,8 @@ class ImportTab(QWidget):
         self.list_platform = QComboBox()
         row, _ = button_row(QLabel("Platform"), self.list_platform, ("Quick add one…", self.quick_add),
                             ("Import CSV…", self.import_listings), ("Save blank template…", lambda: self.template(LISTINGS_TEMPLATE, "listings-template.csv")))
+        v.addLayout(row)
+        row, _ = button_row(("Find on Depop (via Parallel)…", lambda: self.app.depop_research()))
         v.addLayout(row)
         note = QLabel("Browse the site yourself, then add the listings you're interested in: one at a time "
                       "with Quick add, or many at once from a spreadsheet saved as CSV. Required columns: "
@@ -974,10 +976,25 @@ class SettingsTab(QWidget):
         super().__init__()
         self.app = app
         layout = QHBoxLayout(self)
-        left = QVBoxLayout()
-        layout.addLayout(left, 1)
+        from PySide6.QtWidgets import QScrollArea
+
+        scroll = QScrollArea(widgetResizable=True)
+        host = QWidget()
+        left = QVBoxLayout(host)
+        scroll.setWidget(host)
+        layout.addWidget(scroll, 1)
         right = QVBoxLayout()
         layout.addLayout(right, 2)
+
+        box = QGroupBox("Look and layout")
+        form = QFormLayout(box)
+        row, _ = button_row(("Customize look && layout…", lambda: self.app.customize()))
+        form.addRow(row)
+        note = QLabel("Theme, accent color, text size, spacing, which tabs show and their order, and Simple mode. "
+                      "Also in the View menu (Ctrl+,).")
+        note.setWordWrap(True)
+        form.addRow(note)
+        left.addWidget(box)
 
         box = QGroupBox("eBay developer keys")
         form = QFormLayout(box)
@@ -1014,6 +1031,66 @@ class SettingsTab(QWidget):
         save = QPushButton("Save and rescore")
         save.clicked.connect(self.save_prefs)
         form.addRow(save)
+        left.addWidget(box)
+
+        box = QGroupBox("Sell on eBay (your seller account)")
+        form = QFormLayout(box)
+        self.runame = QLineEdit()
+        self.runame.setPlaceholderText("RuName from developer.ebay.com → User Tokens")
+        self.ship_zip = QLineEdit()
+        self.ship_zip.setPlaceholderText("Ship-from ZIP code")
+        self.seller_status = QLabel()
+        self.policy_boxes = {k: QComboBox() for k in ("fulfillment", "payment", "return")}
+        form.addRow("RuName", self.runame)
+        form.addRow("Ship-from ZIP", self.ship_zip)
+        form.addRow("Account", self.seller_status)
+        row, _ = button_row(("Connect…", self.connect_seller), ("Load policies", self.load_policies),
+                            ("Disconnect", self.disconnect_seller))
+        form.addRow(row)
+        for key, label in (("fulfillment", "Shipping policy"), ("payment", "Payment policy"), ("return", "Return policy")):
+            form.addRow(label, self.policy_boxes[key])
+        save = QPushButton("Save eBay selling settings")
+        save.clicked.connect(self.save_seller)
+        form.addRow(save)
+        note = QLabel("Lets the Sell tab publish listings, change prices, end listings, and read views for you. "
+                      "Your sign-in token is stored in Windows Credential Manager. Only the ZIP is sent as your "
+                      "location.")
+        note.setWordWrap(True)
+        form.addRow(note)
+        left.addWidget(box)
+
+        box = QGroupBox("Depop via Parallel")
+        form = QFormLayout(box)
+        self.parallel_key = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
+        self.parallel_key.setPlaceholderText("Parallel API key (platform.parallel.ai)")
+        self.parallel_on = QCheckBox("Include Depop in saved-search runs")
+        self.parallel_max = QSpinBox(minimum=5, maximum=50, suffix=" results per search")
+        form.addRow("API key", self.parallel_key)
+        form.addRow(self.parallel_on)
+        form.addRow("Up to", self.parallel_max)
+        row, _ = button_row(("Save", self.save_parallel), ("Find on Depop…", lambda: self.app.depop_research()))
+        form.addRow(row)
+        note = QLabel("Depop has no public API. Parallel, a paid web search service, finds Depop listings for you; "
+                      "each search is billed to your Parallel account. Results are a sample, so the app never "
+                      "assumes a missing Depop listing sold.")
+        note.setWordWrap(True)
+        form.addRow(note)
+        left.addWidget(box)
+
+        box = QGroupBox("AI listing review (Claude, optional)")
+        form = QFormLayout(box)
+        self.ai_key = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
+        self.ai_key.setPlaceholderText("Leave blank if you've run `ant auth login`")
+        self.ai_status = QLabel()
+        form.addRow("Anthropic API key", self.ai_key)
+        form.addRow("Status", self.ai_status)
+        row, _ = button_row(("Save key", self.save_ai_key), ("Remove key", self.clear_ai_key))
+        form.addRow(row)
+        note = QLabel("The Sell tab's AI opinion sends the draft, its comps summary, and up to 5 photos to Claude. "
+                      "Each opinion is a paid API call (usually a few cents). Easiest setup: install Anthropic's "
+                      "`ant` tool and run `ant auth login`; or set ANTHROPIC_API_KEY; or paste a key here.")
+        note.setWordWrap(True)
+        form.addRow(note)
         left.addWidget(box)
         left.addStretch(1)
 
@@ -1065,6 +1142,22 @@ class SettingsTab(QWidget):
         self.supplies.setText(f"{settings.get_int(conn, 'profit.default_supplies_cents', 50) / 100:.2f}")
         self.lookback.setValue(settings.get_int(conn, "comps.lookback_days", 90))
         self.close_to_tray.setChecked(settings.get_int(conn, "ui.close_to_tray", 1) == 1)
+        self.runame.setText(settings.get(conn, "ebay.runame", "") or "")
+        self.ship_zip.setText(settings.get(conn, "ebay.postal_code", "") or "")
+        self.seller_status.setText("Connected" if settings.get_ebay_seller_token() else "Not connected")
+        for key, box in self.policy_boxes.items():
+            saved = settings.get(conn, f"ebay.policy.{key}")
+            if saved and box.findData(saved) < 0:
+                box.addItem(settings.get(conn, f"ebay.policy.{key}.name", saved) or saved, saved)
+            if saved:
+                box.setCurrentIndex(box.findData(saved))
+        self.parallel_on.setChecked(settings.get_int(conn, "parallel.depop", 1) == 1)
+        self.parallel_max.setValue(settings.get_int(conn, "parallel.max_results", 20))
+        if settings.get_parallel_key() and not self.parallel_key.text():
+            self.parallel_key.setPlaceholderText("Saved (type a new key to replace it)")
+        from .. import ai
+
+        self.ai_status.setText("Ready" if ai.is_configured() else "Not set up")
         self.load_fees()
         rates = conn.execute("SELECT id, max_ounces, rate_cents FROM shipping_rates "
                              "WHERE service = 'usps_ground_advantage' ORDER BY max_ounces").fetchall()
@@ -1106,6 +1199,109 @@ class SettingsTab(QWidget):
             error(self, str(e))
             return
         info(self, f"Connected to eBay. A test search returned {len(found)} listing(s).")
+
+    # -- eBay seller account ----------------------------------------------------
+
+    def connect_seller(self) -> None:
+        from ..selling import ebay_seller
+
+        self.save_seller(quiet=True)
+        try:
+            seller = ebay_seller(self.app.conn)
+            url = seller.consent_url()
+        except SourceError as e:
+            error(self, str(e))
+            return
+        open_url(url)
+        v = ask(self, "Connect eBay", [("code", "After you agree, paste the address of the page eBay shows", "text",
+                                        None)], required=("code",))
+        if not v:
+            return
+        try:
+            token = seller.exchange_code(v["code"])
+            settings.set_ebay_seller_token(token)
+        except SourceError as e:
+            error(self, str(e))
+            return
+        except Exception as e:
+            error(self, f"Couldn't save the sign-in: {e}")
+            return
+        self.seller_status.setText("Connected")
+        self.load_policies()
+
+    def disconnect_seller(self) -> None:
+        settings.set_ebay_seller_token(None)
+        self.seller_status.setText("Not connected")
+
+    @busy
+    def load_policies(self) -> None:
+        from ..selling import ebay_seller
+
+        try:
+            pols = ebay_seller(self.app.conn).policies()
+        except SourceError as e:
+            error(self, str(e))
+            return
+        for key, box in self.policy_boxes.items():
+            current = box.currentData()
+            box.clear()
+            for p in pols.get(key, []):
+                box.addItem(p.name, p.id)
+            if current:
+                box.setCurrentIndex(max(0, box.findData(current)))
+        if not any(pols.values()):
+            info(self, "Your eBay account has no business policies yet. Create them at ebay.com/bp/manage, then "
+                 "press Load policies again.")
+
+    def save_seller(self, quiet: bool = False) -> None:
+        conn = self.app.conn
+        settings.put(conn, "ebay.runame", self.runame.text().strip())
+        zip_code = self.ship_zip.text().strip()
+        if zip_code and not (zip_code[:5].isdigit() and len(zip_code) in (5, 10)):
+            error(self, "Enter a 5-digit ZIP code.")
+            return
+        settings.put(conn, "ebay.postal_code", zip_code)
+        for key, box in self.policy_boxes.items():
+            if box.currentData():
+                settings.put(conn, f"ebay.policy.{key}", box.currentData())
+                settings.put(conn, f"ebay.policy.{key}.name", box.currentText())
+        if not quiet:
+            info(self, "eBay selling settings saved.")
+
+    # -- Parallel and AI ---------------------------------------------------------
+
+    def save_parallel(self) -> None:
+        key = self.parallel_key.text().strip()
+        if key:
+            try:
+                settings.set_parallel_key(key)
+            except Exception as e:
+                error(self, f"Couldn't save to the credential store: {e}")
+                return
+            self.parallel_key.clear()
+            self.parallel_key.setPlaceholderText("Saved (type a new key to replace it)")
+        settings.put(self.app.conn, "parallel.depop", int(self.parallel_on.isChecked()))
+        settings.put(self.app.conn, "parallel.max_results", self.parallel_max.value())
+        self.app.status("Parallel settings saved.")
+
+    def save_ai_key(self) -> None:
+        key = self.ai_key.text().strip()
+        if not key:
+            error(self, "Paste a key first, or leave it blank and use `ant auth login`.")
+            return
+        try:
+            settings.set_anthropic_key(key)
+        except Exception as e:
+            error(self, f"Couldn't save to the credential store: {e}")
+            return
+        self.ai_key.clear()
+        self.ai_status.setText("Ready")
+
+    def clear_ai_key(self) -> None:
+        settings.set_anthropic_key(None)
+        from .. import ai
+
+        self.ai_status.setText("Ready" if ai.is_configured() else "Not set up")
 
     # -- preferences ----------------------------------------------------------
 

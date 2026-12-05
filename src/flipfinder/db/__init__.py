@@ -6,7 +6,9 @@ import sqlite3
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+# schema.sql is version 1 and never changes; each later version is a file in
+# migrations/ named NNN_description.sql, applied in order to existing databases.
+SCHEMA_VERSION = 2
 
 
 def _sql(name: str) -> str:
@@ -35,17 +37,33 @@ def current_version(conn: sqlite3.Connection) -> int:
     return row[0] or 0
 
 
+def _migrations() -> dict[int, str]:
+    folder = resources.files(__package__).joinpath("migrations")
+    found = {}
+    for entry in folder.iterdir():
+        name = entry.name
+        if name.endswith(".sql") and name[:3].isdigit():
+            found[int(name[:3])] = entry.read_text(encoding="utf-8")
+    return found
+
+
 def init_db(conn: sqlite3.Connection, *, seed: bool = True) -> None:
-    """Create tables if needed and load starter data. Safe to call on every start."""
+    """Create or upgrade the database and load starter data. Safe to call on every start."""
     version = current_version(conn)
     if version > SCHEMA_VERSION:
         raise RuntimeError(
             f"Database is schema v{version}, newer than this app (v{SCHEMA_VERSION}). Update the app."
         )
-    if version < SCHEMA_VERSION:
+    if version == 0:
         conn.executescript(_sql("schema.sql"))
-        conn.execute("INSERT INTO schema_version (version) VALUES (?)", (SCHEMA_VERSION,))
+        conn.execute("INSERT INTO schema_version (version) VALUES (1)")
         conn.commit()
+        version = 1
     if seed:
         conn.executescript(_sql("seed.sql"))
+        conn.commit()
+    migrations = _migrations()
+    for v in range(version + 1, SCHEMA_VERSION + 1):
+        conn.executescript(migrations[v])  # each file is one transaction
+        conn.execute("INSERT INTO schema_version (version) VALUES (?)", (v,))
         conn.commit()

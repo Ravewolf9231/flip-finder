@@ -59,3 +59,73 @@ def test_app_opens_and_tabs_work(qapp, tmp_path):
     finally:
         w._quitting = True
         w.close()
+
+
+def test_sell_today_and_customize(qapp, tmp_path):
+    from PIL import Image
+
+    from flipfinder import selling
+    from flipfinder.gui import theme
+    from flipfinder.tracker import add_photo
+
+    db = str(tmp_path / "sell.db")
+    c = connect(db)
+    init_db(c)
+    record_sold(c, "ebay", [SoldItem(f"s{i}", "Carhartt Detroit Jacket Blanket Lined L", p, days_ago(i + 1))
+                            for i, p in enumerate([9000, 9500, 10000, 11000])])
+    pid = record_purchase(c, title="carhartt detroit jacket L", price_cents=2500)
+    img = tmp_path / "front.jpg"
+    Image.new("RGB", (1200, 1200), (140, 140, 140)).save(img)
+    add_photo(c, pid, img)
+    c.close()
+
+    from flipfinder.gui.main import MainWindow
+
+    w = MainWindow(db)
+    try:
+        # Today: the new item shows up as something to list, and double-click jumps to Sell
+        w.go("today")
+        w.today.refresh()
+        assert any("List: carhartt" in w.today.todo.item(r, 1).text() for r in range(w.today.todo.rowCount()))
+
+        # Sell: pick the item, get a live review, save, and mark it listed
+        w.go("sell", pid)
+        assert w.sell.draft is not None and w.sell.draft.purchase_id == pid
+        assert w.sell.title.text() == "Carhartt Detroit Jacket Size L"
+        assert "/ 100" in w.sell.score.text()
+        assert "Blanket Lined" in w.sell.suggested_title.text()
+        w.sell.use_suggested_title()
+        w.sell.run_review()
+        assert "Title" in w.sell.tips.toPlainText()
+        assert w.sell.where.rowCount() >= 3
+        draft_id = w.sell.save(quiet=True)
+        selling.mark_listed(w.conn, draft_id, url="https://example.com/x")
+        w.sell.refresh()
+        assert w.sell.live.rowCount() == 1 and w.sell.inventory.rowCount() == 0
+        w.sell.live.selectRow(0)
+        assert "FRESH" in w.sell.score.text()
+
+        # Customize: simple mode trims the tabs; dark theme applies; the choice persists
+        prefs = theme.load(w.conn)
+        prefs.simple_mode = True
+        prefs.theme = "dark"
+        prefs.font_pt = 12
+        w.apply_prefs(prefs)
+        theme.save(w.conn, prefs)
+        assert w.tabs.count() == len(theme.SIMPLE_TABS)
+        assert qapp.palette().window().color().lightness() < 80
+        assert qapp.font().pointSize() == 12
+        prefs = theme.load(w.conn)
+        prefs.simple_mode = False
+        prefs.hidden = ["cart", "settings"]   # settings can't be hidden
+        prefs.tab_order = ["sell", "today"]
+        w.apply_prefs(prefs)
+        assert w.tabs.tabText(0) == "Sell" and w.tabs.tabText(1) == "Today"
+        assert w.tabs.indexOf(w.cart_tab) < 0 and w.tabs.indexOf(w.settings_tab) >= 0
+        w.go("cart")  # a hidden tab still opens when you ask for it
+        assert w.tabs.currentWidget() is w.cart_tab
+        w.apply_prefs(theme.reset(w.conn))
+        assert w.tabs.count() == len(theme.TABS)
+    finally:
+        w._quitting = True
+        w.close()

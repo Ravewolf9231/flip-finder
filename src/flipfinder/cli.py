@@ -97,6 +97,42 @@ def _run(conn) -> int:
     return 1 if r.errors and not r.searches_run else 0
 
 
+def _doctor(conn, db: str) -> int:
+    """Report what's set up. Exit code 1 if something the app needs is broken."""
+    from . import settings
+    from .db import SCHEMA_VERSION, current_version
+
+    ok = True
+
+    def line(good: bool | None, text: str) -> None:
+        print(f"[{'ok' if good else '--' if good is None else 'XX'}] {text}")
+
+    version = current_version(conn)
+    line(version == SCHEMA_VERSION, f"Database {db} at schema v{version} (app expects v{SCHEMA_VERSION})")
+    ok &= version == SCHEMA_VERSION
+    line(bool(settings.get_ebay_credentials()) or None, "eBay developer keys (searching eBay)")
+    line(bool(settings.get_ebay_seller_token()) or None, "eBay seller account connected (listing on eBay)")
+    line(bool(settings.get_parallel_key()) or None, "Parallel API key (Depop search)")
+    try:
+        import anthropic  # noqa: F401
+
+        from .ai import is_configured
+
+        line(is_configured() or None, "Claude sign-in or API key (AI listing opinions)")
+    except ImportError as e:
+        line(False, f"anthropic package missing: {e}")
+        ok = False
+    try:
+        import PIL  # noqa: F401
+
+        line(True, "Photo checks (Pillow)")
+    except ImportError:
+        line(False, "Pillow missing: photo checks are off")
+        ok = False
+    print("\n-- = optional and not set up yet. XX = broken.")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="flipfinder")
     parser.add_argument("--db", help=f"database file (default: {default_db_path()})")
@@ -105,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("gui", help="open the app")
     sub.add_parser("init-db", help="create or upgrade the database")
     sub.add_parser("run", help="run saved searches, detect sales, rescore, and print alerts")
+    sub.add_parser("doctor", help="check the setup: database, keys, and optional services")
+    sub.add_parser("today", help="print today's to-do list")
 
     p = sub.add_parser("profit", help="estimate profit on one flip")
     p.add_argument("--platform", required=True, help="where you'll sell it: ebay, poshmark, depop, ...")
@@ -150,6 +188,18 @@ def main(argv: list[str] | None = None) -> int:
             return _profit(conn, args)
         if args.command == "run":
             return _run(conn)
+        if args.command == "doctor":
+            return _doctor(conn, db)
+        if args.command == "today":
+            from .daily import tip_of_the_day, todos
+
+            items = todos(conn)
+            for t in items:
+                print(f"{'!' * max(0, 4 - t.priority):3} {t.title}\n    {t.detail}")
+            if not items:
+                print("Nothing to do. Nice.")
+            print(f"\nTip: {tip_of_the_day()}")
+            return 0
         if args.command in ("import-listings", "import-comps"):
             from .imports import import_comps_csv, import_listings_csv
 

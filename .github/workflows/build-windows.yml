@@ -23,7 +23,12 @@ jobs:
       - name: Build
         run: pyinstaller --noconfirm --clean packaging/flipfinder.spec
       - name: Smoke test the build
-        run: dist\FlipFinder\flipfinder-cli.exe --db "$env:RUNNER_TEMP\smoke.db" profit --platform ebay --buy 25 --sell 80
+        run: |
+          dist\FlipFinder\flipfinder-cli.exe --db "$env:RUNNER_TEMP\smoke.db" profit --platform ebay --buy 25 --sell 80
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dist\FlipFinder\flipfinder-cli.exe --db "$env:RUNNER_TEMP\smoke.db" doctor
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dist\FlipFinder\flipfinder-cli.exe --db "$env:RUNNER_TEMP\smoke.db" today
       - uses: actions/upload-artifact@v4
         with:
           name: FlipFinder-windows

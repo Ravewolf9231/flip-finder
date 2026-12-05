@@ -75,3 +75,86 @@ def set_ebay_credentials(client_id: str, client_secret: str) -> None:
 
     keyring.set_password(_KEYRING_SERVICE, "client_id", client_id)
     keyring.set_password(_KEYRING_SERVICE, "client_secret", client_secret)
+
+
+def _secret(name: str) -> str | None:
+    try:
+        import keyring
+
+        return keyring.get_password(_KEYRING_SERVICE, name)
+    except Exception:
+        return None
+
+
+def _set_secret(name: str, value: str | None) -> None:
+    import keyring
+
+    if value:
+        keyring.set_password(_KEYRING_SERVICE, name, value)
+    else:
+        try:
+            keyring.delete_password(_KEYRING_SERVICE, name)
+        except Exception:
+            pass
+
+
+def get_ebay_seller_token() -> str | None:
+    """Refresh token from connecting your eBay seller account (lets the app list for you)."""
+    return os.environ.get("EBAY_SELLER_REFRESH_TOKEN") or _secret("seller_refresh_token")
+
+
+def set_ebay_seller_token(token: str | None) -> None:
+    _set_secret("seller_refresh_token", token)
+
+
+# Claude API key for the optional AI listing review. ANTHROPIC_API_KEY or an `ant auth login`
+# sign-in on this computer works too; a key saved here goes to Credential Manager.
+_AI_SERVICE = "FlipFinder-Anthropic"
+
+
+def get_anthropic_key() -> str | None:
+    try:
+        import keyring
+
+        return keyring.get_password(_AI_SERVICE, "api_key")
+    except Exception:
+        return None
+
+
+def set_anthropic_key(key: str | None) -> None:
+    import keyring
+
+    if key:
+        keyring.set_password(_AI_SERVICE, "api_key", key)
+    else:
+        try:
+            keyring.delete_password(_AI_SERVICE, "api_key")
+        except Exception:
+            pass
+
+
+# Parallel (parallel.ai) API key, used to find Depop listings. PARALLEL_API_KEY works too.
+_PARALLEL_SERVICE = "FlipFinder-Parallel"
+
+
+def get_parallel_key() -> str | None:
+    if os.environ.get("PARALLEL_API_KEY"):
+        return os.environ["PARALLEL_API_KEY"]
+    try:
+        import keyring
+
+        return keyring.get_password(_PARALLEL_SERVICE, "api_key")
+    except Exception:
+        return None
+
+
+def set_parallel_key(key: str | None) -> None:
+    import keyring
+
+    if key:
+        keyring.set_password(_PARALLEL_SERVICE, "api_key", key)
+    else:
+        try:
+            keyring.delete_password(_PARALLEL_SERVICE, "api_key")
+        except Exception:
+            pass

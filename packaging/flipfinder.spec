@@ -10,7 +10,7 @@ datas = [
     (str(SRC / "flipfinder" / "db" / "schema.sql"), "flipfinder/db"),
     (str(SRC / "flipfinder" / "db" / "seed.sql"), "flipfinder/db"),
     (str(SRC / "flipfinder" / "gui" / "icon.png"), "flipfinder/gui"),
-]
+] + [(str(f), "flipfinder/db/migrations") for f in sorted((SRC / "flipfinder" / "db" / "migrations").glob("*.sql"))]
 hidden = ["keyring.backends.Windows", "win32ctypes.core"]
 excludes = ["tkinter", "gi", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtQuick",
             "PySide6.QtQml", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtPdf"]

@@ -220,7 +220,7 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             sell_menu.addAction(a)
         tools = bar.addMenu("&Tools")
-        for text, fn in (("Search for deals now", self.start_refresh), ("Find on Depop (via Parallel)…", self.depop_research),
+        for text, fn in (("Search for deals now", self.start_refresh), ("Find on Depop…", self.depop_research),
                          ("Sync eBay listing stats", self.sell.sync_ebay)):
             a = QAction(text, self)
             a.triggered.connect(fn)

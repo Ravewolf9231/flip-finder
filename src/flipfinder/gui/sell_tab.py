@@ -1077,19 +1077,19 @@ class CustomizeDialog(QDialog):
 # ---------------------------------------------------------------------------
 
 class DepopResearchDialog(QDialog):
-    """Search Depop through Parallel, then choose which results to bring in."""
+    """Search Depop (through Oxylabs or Parallel), then choose which results to bring in."""
 
     def __init__(self, app: "MainWindow"):
         super().__init__(app)
         self.app = app
-        self.setWindowTitle("Find on Depop (via Parallel)")
+        self.setWindowTitle("Find on Depop")
         self.resize(900, 560)
         v = QVBoxLayout(self)
         row = QHBoxLayout()
         self.query = QLineEdit(placeholderText="e.g. carhartt detroit jacket")
         self.max_price = QLineEdit(placeholderText="max $ (optional)")
         self.max_price.setFixedWidth(130)
-        go = QPushButton("Search")
+        self.go = go = QPushButton("Search")
         go.setProperty("primary", True)
         go.clicked.connect(self.search)
         self.query.returnPressed.connect(self.search)
@@ -1097,8 +1097,11 @@ class DepopResearchDialog(QDialog):
         row.addWidget(self.max_price)
         row.addWidget(go)
         v.addLayout(row)
-        note = QLabel("Each search is one paid Parallel request. Results are a sample of what's on Depop, not "
-                      "everything. Prices marked * were read from page text; open the link to confirm.")
+        client = settings.depop_client(app.conn)
+        via = {"OxylabsDepop": "Oxylabs", "ParallelDepop": "Parallel"}.get(type(client).__name__, "")
+        note = QLabel((f"Searching through {via}. " if via else "Set up Oxylabs or Parallel in Settings → Depop "
+                       "first. ") + "Each search is one paid request and returns about a page of results. Prices "
+                      "marked * were read from page text; open the link to confirm. Double-click to open on Depop.")
         note.setWordWrap(True)
         note.setStyleSheet("color: gray")
         v.addWidget(note)
@@ -1111,12 +1114,10 @@ class DepopResearchDialog(QDialog):
         self.results: dict[str, object] = {}
 
     def _client(self):
-        from ..sources.parallel import ParallelDepop
-
-        key = settings.get_parallel_key()
-        if not key:
-            raise SourceError("Add your Parallel API key in Settings → Depop via Parallel first.")
-        return ParallelDepop(key, max_results=settings.get_int(self.app.conn, "parallel.max_results", 20))
+        client = settings.depop_client(self.app.conn)
+        if client is None:
+            raise SourceError("Add an Oxylabs login or a Parallel API key in Settings → Depop first.")
+        return client
 
     def _url(self) -> str | None:
         i = self.table.selected_id()
@@ -1127,23 +1128,35 @@ class DepopResearchDialog(QDialog):
         from ..sources.base import SearchFilters
 
         q = self.query.text().strip()
-        if not q:
+        if not q or not self.go.isEnabled():
             return
         cap = parse_money(self.max_price.text()) if self.max_price.text().strip() else None
-        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            found = self._client().search(q, SearchFilters(max_price_cents=cap, limit=50))
+            client = self._client()
         except SourceError as e:
             error(self, str(e))
             return
-        finally:
-            QGuiApplication.restoreOverrideCursor()
+        self.go.setEnabled(False)
+        self.go.setText("Searching…")
+        worker = Worker(lambda: client.search(q, SearchFilters(max_price_cents=cap, limit=60)))
+        worker.signals.done.connect(self.show_results)
+        worker.signals.failed.connect(self._failed)
+        QThreadPool.globalInstance().start(worker)
+
+    def _failed(self, msg: str) -> None:
+        self.go.setEnabled(True)
+        self.go.setText("Search")
+        error(self, msg)
+
+    def show_results(self, found) -> None:
+        self.go.setEnabled(True)
+        self.go.setText("Search")
         self.results = {f.external_id: f for f in found}
+        star = lambda f: "*" if (f.raw or {}).get("price_from_excerpt") or (f.raw or {}).get("price_from_page") else ""
         self.table.set_rows((f.external_id, [
-            f.title, (dollars(f.price_cents) + ("*" if (f.raw or {}).get("price_from_excerpt") else ""), f.price_cents),
-            f.url or ""]) for f in found)
+            f.title, (dollars(f.price_cents) + star(f), f.price_cents), f.url or ""]) for f in found)
         if not found:
-            info(self, "Parallel found no Depop listings for that search.")
+            info(self, "No Depop listings came back for that search.")
 
     def add_selected(self) -> None:
         from ..ingest import ingest_listings

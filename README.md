@@ -43,8 +43,12 @@ Optional, for selling and Depop:
    RuName (User Tokens page), paste it, enter your ship-from ZIP, press *Connect…*, sign in to eBay, and
    paste back the address eBay shows. Then *Load policies* and pick your shipping, payment, and return
    policies (create them at ebay.com/bp/manage if you have none).
-7. **Settings → Depop via Parallel.** Paste your Parallel API key (platform.parallel.ai). Saved searches
-   then include Depop, and *Tools → Find on Depop* searches on demand. Each search is billed by Parallel.
+7. **Settings → Depop.** Depop blocks apps from loading its pages (it answers "403 Forbidden"), so the app
+   uses one of two paid services. **Oxylabs** (Web Scraper API) loads Depop's real search page for you:
+   enter the API username and password from the Oxylabs dashboard. **Parallel** (platform.parallel.ai)
+   searches the web for Depop listings: paste its API key. With both, *Automatic* uses Oxylabs. Press
+   *Test Depop search* to check it works. Saved searches then include Depop, and *Tools → Find on Depop*
+   searches on demand. Each search is billed by the service.
 8. **Settings → AI listing review.** For Claude's opinion on a listing: run `ant auth login` once (Anthropic's
    command-line tool), or set `ANTHROPIC_API_KEY`, or paste a key. Each opinion is a paid API call.
 
@@ -143,6 +147,7 @@ first. **Simple mode** (View menu) shows only Today, Deals, Sell, Tracker, and S
 flipfinder run                                    # one search cycle; prints alerts
 flipfinder today                                  # today's to-do list
 flipfinder doctor                                 # what's set up and what's missing
+flipfinder depop "carhartt detroit jacket" --max 60 --add   # search Depop; --add puts results in Deals
 flipfinder profit --platform ebay --buy 25 --comps 70,80,85,95,110 --ship-charged 9 --label 8.50 --max-buy --min-profit 20
 flipfinder import-listings poshmark listings.csv
 flipfinder import-comps ebay sold.csv --source terapeak
@@ -155,14 +160,17 @@ To search while the app is closed, add a Windows Task Scheduler task that runs
 ## Limits to know about
 
 - **Poshmark, Depop, Mercari, Grailed, and Vinted** have no public API, so the app doesn't visit
-  them. You bring listings in by quick add or CSV. Scraping them would break their terms.
-- **Depop through Parallel:** Parallel's web services find Depop listings, so the app never loads Depop
-  itself. Results are a sample, not every listing, so a Depop item missing from a search is never counted
-  as sold. Prices marked * were read from page text; open the link to confirm. Check that your use fits
-  Depop's and Parallel's terms.
+  them itself. You bring listings in by quick add or CSV, except Depop below.
+- **Depop through Oxylabs or Parallel:** a paid service loads or finds Depop listings for you. Oxylabs
+  returns the first page of Depop's own search results (what you'd see in a browser); Parallel returns a
+  smaller web-search sample. Either way it's not every listing, so a Depop item missing from a search is
+  never counted as sold. Depop's page layout isn't a published format: the app reads the data embedded in
+  the page, then falls back to product links and the prices next to them. If Depop redesigns its page,
+  searches report that nothing could be read until the parser is updated. Prices marked * were read
+  from page text; open the link to confirm. Check that your use fits Depop's terms and the service's.
 - **Listing for you** works on eBay only (its Sell APIs). Other platforms get copy-and-open: the app copies
   the listing and opens the sell page; you paste, post, and press *Mark listed*.
-- **The eBay selling code (publish, price changes, ending, traffic stats) and the Parallel adapter** are
+- **The eBay selling code (publish, price changes, ending, traffic stats) and the Oxylabs and Parallel adapters** are
   tested against their documented formats with fake servers, not live accounts. Try one listing first.
 - **Platform limits** (title length, photo counts) change; the coach's numbers are as of this version.
 - **The eBay adapter is tested against eBay's documented response format, not live eBay**, because the
@@ -191,6 +199,7 @@ pyinstaller packaging/flipfinder.spec
 | `tracker.py`, `imports.py` | Purchases, sales, tax export, CSV imports |
 | `selling.py`, `coach.py` | Listing drafts, live listings, stats; the listing coach and listing health |
 | `sources/ebay_sell.py` | eBay seller sign-in, Inventory API publishing, prices, ending, traffic report |
+| `sources/oxylabs.py` | Depop's search page through Oxylabs' Web Scraper API, and the page parser |
 | `sources/parallel.py` | Depop listings through Parallel Shopping Search, Web Search, and Extract |
 | `ai.py` | Optional Claude listing opinion (structured output, photos) |
 | `daily.py` | Today: to-dos, snapshot, tip of the day |

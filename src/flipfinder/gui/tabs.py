@@ -786,7 +786,7 @@ class ImportTab(QWidget):
         row, _ = button_row(QLabel("Platform"), self.list_platform, ("Quick add one…", self.quick_add),
                             ("Import CSV…", self.import_listings), ("Save blank template…", lambda: self.template(LISTINGS_TEMPLATE, "listings-template.csv")))
         v.addLayout(row)
-        row, _ = button_row(("Find on Depop (via Parallel)…", lambda: self.app.depop_research()))
+        row, _ = button_row(("Find on Depop…", lambda: self.app.depop_research()))
         v.addLayout(row)
         note = QLabel("Browse the site yourself, then add the listings you're interested in: one at a time "
                       "with Quick add, or many at once from a spreadsheet saved as CSV. Required columns: "
@@ -1059,21 +1059,41 @@ class SettingsTab(QWidget):
         form.addRow(note)
         left.addWidget(box)
 
-        box = QGroupBox("Depop via Parallel")
+        box = QGroupBox("Depop")
         form = QFormLayout(box)
+        self.depop_source = QComboBox()
+        for code, label in (("auto", "Automatic (Oxylabs if set up, else Parallel)"),
+                            ("oxylabs", "Oxylabs: Depop's own search page"),
+                            ("parallel", "Parallel: web search sample")):
+            self.depop_source.addItem(label, code)
+        self.parallel_on = QCheckBox("Include Depop in saved-search runs")
+        form.addRow("Search Depop with", self.depop_source)
+        form.addRow(self.parallel_on)
+        self.oxy_user = QLineEdit(placeholderText="Web Scraper API username")
+        self.oxy_pass = QLineEdit(echoMode=QLineEdit.EchoMode.Password, placeholderText="Web Scraper API password")
+        form.addRow("Oxylabs user", self.oxy_user)
+        form.addRow("Oxylabs password", self.oxy_pass)
         self.parallel_key = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
         self.parallel_key.setPlaceholderText("Parallel API key (platform.parallel.ai)")
-        self.parallel_on = QCheckBox("Include Depop in saved-search runs")
         self.parallel_max = QSpinBox(minimum=5, maximum=50, suffix=" results per search")
-        form.addRow("API key", self.parallel_key)
-        form.addRow(self.parallel_on)
-        form.addRow("Up to", self.parallel_max)
-        row, _ = button_row(("Save", self.save_parallel), ("Find on Depop…", lambda: self.app.depop_research()))
+        form.addRow("Parallel API key", self.parallel_key)
+        form.addRow("Parallel: up to", self.parallel_max)
+        self.depop_status = QLabel()
+        self.depop_status.setWordWrap(True)
+        form.addRow("Status", self.depop_status)
+        row, _ = button_row(("Save", self.save_parallel), ("Test Depop search", self.test_depop),
+                            ("Find on Depop…", lambda: self.app.depop_research()))
         form.addRow(row)
-        note = QLabel("Depop has no public API. Parallel, a paid web search service, finds Depop listings for you; "
-                      "each search is billed to your Parallel account. Results are a sample, so the app never "
-                      "assumes a missing Depop listing sold.")
+        row, _ = button_row(("Remove Oxylabs login", self.clear_oxylabs))
+        form.addRow(row)
+        note = QLabel("Depop blocks apps from loading its pages directly (it answers \"403 Forbidden\"), so the app "
+                      "uses a paid service. <b>Oxylabs</b> loads Depop's real search page for you and returns what "
+                      "Depop shows (about a page of results); use the Web Scraper API username and password from "
+                      "the Oxylabs dashboard. <b>Parallel</b> searches the web for Depop listings and returns a "
+                      "smaller sample. Each search is billed by whichever you use. Either way the app never assumes "
+                      "a missing Depop listing sold.")
         note.setWordWrap(True)
+        note.setTextFormat(Qt.TextFormat.RichText)
         form.addRow(note)
         left.addWidget(box)
 
@@ -1152,6 +1172,13 @@ class SettingsTab(QWidget):
             if saved:
                 box.setCurrentIndex(box.findData(saved))
         self.parallel_on.setChecked(settings.get_int(conn, "parallel.depop", 1) == 1)
+        i = self.depop_source.findData(settings.get(conn, "depop.source", "auto") or "auto")
+        self.depop_source.setCurrentIndex(max(0, i))
+        oxy = settings.get_oxylabs_credentials()
+        if oxy and not self.oxy_user.text():
+            self.oxy_user.setText(oxy[0])
+            self.oxy_pass.setPlaceholderText("Saved (type a new password to replace it)")
+        self._depop_status()
         self.parallel_max.setValue(settings.get_int(conn, "parallel.max_results", 20))
         if settings.get_parallel_key() and not self.parallel_key.text():
             self.parallel_key.setPlaceholderText("Saved (type a new key to replace it)")
@@ -1270,7 +1297,49 @@ class SettingsTab(QWidget):
 
     # -- Parallel and AI ---------------------------------------------------------
 
+    def _depop_status(self) -> None:
+        client = settings.depop_client(self.app.conn)
+        name = type(client).__name__ if client else None
+        self.depop_status.setText({"OxylabsDepop": "Using Oxylabs", "ParallelDepop": "Using Parallel"}.get(
+            name, "Not set up: add an Oxylabs login or a Parallel key"))
+
+    def clear_oxylabs(self) -> None:
+        settings.set_oxylabs_credentials(None, None)
+        self.oxy_user.clear()
+        self.oxy_pass.clear()
+        self.oxy_pass.setPlaceholderText("Web Scraper API password")
+        self._depop_status()
+
+    def test_depop(self) -> None:
+        from PySide6.QtCore import QThreadPool
+
+        from ..sources.base import SearchFilters
+        from .sell_tab import Worker
+
+        self.save_parallel()
+        client = settings.depop_client(self.app.conn)
+        if client is None:
+            error(self, "Add an Oxylabs login or a Parallel key first.")
+            return
+        self.depop_status.setText("Testing: searching Depop for \"nike\" (one billed request; can take a minute)…")
+        worker = Worker(lambda: client.search("nike", SearchFilters(limit=50)))
+        worker.signals.done.connect(lambda found: self.depop_status.setText(
+            f"Working: {len(found)} Depop listing(s) found for \"nike\"." if found else
+            "Connected, but no listings came back. Try Find on Depop with another search."))
+        worker.signals.failed.connect(lambda msg: self.depop_status.setText(f"Didn't work: {msg}"))
+        QThreadPool.globalInstance().start(worker)
+
     def save_parallel(self) -> None:
+        user, pw = self.oxy_user.text().strip(), self.oxy_pass.text()
+        if user and pw:
+            try:
+                settings.set_oxylabs_credentials(user, pw)
+            except Exception as e:
+                error(self, f"Couldn't save to the credential store: {e}")
+                return
+            self.oxy_pass.clear()
+            self.oxy_pass.setPlaceholderText("Saved (type a new password to replace it)")
+        settings.put(self.app.conn, "depop.source", self.depop_source.currentData())
         key = self.parallel_key.text().strip()
         if key:
             try:
@@ -1282,7 +1351,8 @@ class SettingsTab(QWidget):
             self.parallel_key.setPlaceholderText("Saved (type a new key to replace it)")
         settings.put(self.app.conn, "parallel.depop", int(self.parallel_on.isChecked()))
         settings.put(self.app.conn, "parallel.max_results", self.parallel_max.value())
-        self.app.status("Parallel settings saved.")
+        self._depop_status()
+        self.app.status("Depop settings saved.")
 
     def save_ai_key(self) -> None:
         key = self.ai_key.text().strip()

@@ -158,3 +158,52 @@ def set_parallel_key(key: str | None) -> None:
             keyring.delete_password(_PARALLEL_SERVICE, "api_key")
         except Exception:
             pass
+
+
+# Oxylabs Web Scraper API user, used to read Depop's search pages. OXYLABS_USERNAME and
+# OXYLABS_PASSWORD work too.
+_OXYLABS_SERVICE = "FlipFinder-Oxylabs"
+
+
+def get_oxylabs_credentials() -> tuple[str, str] | None:
+    if os.environ.get("OXYLABS_USERNAME") and os.environ.get("OXYLABS_PASSWORD"):
+        return os.environ["OXYLABS_USERNAME"], os.environ["OXYLABS_PASSWORD"]
+    try:
+        import keyring
+
+        user = keyring.get_password(_OXYLABS_SERVICE, "username")
+        pw = keyring.get_password(_OXYLABS_SERVICE, "password")
+    except Exception:
+        return None
+    return (user, pw) if user and pw else None
+
+
+def set_oxylabs_credentials(username: str | None, password: str | None) -> None:
+    import keyring
+
+    if username and password:
+        keyring.set_password(_OXYLABS_SERVICE, "username", username)
+        keyring.set_password(_OXYLABS_SERVICE, "password", password)
+    else:
+        for name in ("username", "password"):
+            try:
+                keyring.delete_password(_OXYLABS_SERVICE, name)
+            except Exception:
+                pass
+
+
+def depop_client(conn):
+    """The Depop search adapter to use, or None. Setting depop.source: auto (Oxylabs if set up,
+    else Parallel), oxylabs, or parallel."""
+    choice = get(conn, "depop.source", "auto") or "auto"
+    oxy = get_oxylabs_credentials()
+    key = get_parallel_key()
+    if oxy and choice in ("auto", "oxylabs"):
+        from .sources.oxylabs import OxylabsDepop
+
+        return OxylabsDepop(*oxy)
+    if key and choice in ("auto", "parallel"):
+        from .sources.parallel import ParallelDepop
+
+        return ParallelDepop(key, max_results=get_int(conn, "parallel.max_results", 20))
+    return None

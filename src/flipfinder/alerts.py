@@ -189,9 +189,8 @@ def build_adapters(conn: sqlite3.Connection) -> dict[str, SourceAdapter]:
         from .sources.ebay import EbayClient
 
         adapters["ebay"] = EbayClient(*creds, sandbox=settings.get_int(conn, "ebay.sandbox", 0) == 1)
-    parallel_key = settings.get_parallel_key()
-    if parallel_key and settings.get_int(conn, "parallel.depop", 1) == 1:
-        from .sources.parallel import ParallelDepop
-
-        adapters["depop"] = ParallelDepop(parallel_key, max_results=settings.get_int(conn, "parallel.max_results", 20))
+    if settings.get_int(conn, "parallel.depop", 1) == 1:   # "Include Depop in saved-search runs"
+        depop = settings.depop_client(conn)
+        if depop is not None:
+            adapters["depop"] = depop
     return adapters

@@ -112,7 +112,9 @@ def _doctor(conn, db: str) -> int:
     ok &= version == SCHEMA_VERSION
     line(bool(settings.get_ebay_credentials()) or None, "eBay developer keys (searching eBay)")
     line(bool(settings.get_ebay_seller_token()) or None, "eBay seller account connected (listing on eBay)")
-    line(bool(settings.get_parallel_key()) or None, "Parallel API key (Depop search)")
+    depop = settings.depop_client(conn)
+    via = {"OxylabsDepop": "Oxylabs", "ParallelDepop": "Parallel"}.get(type(depop).__name__)
+    line(bool(depop) or None, f"Depop search ({via})" if via else "Depop search (Oxylabs login or Parallel key)")
     try:
         import anthropic  # noqa: F401
 
@@ -133,6 +135,36 @@ def _doctor(conn, db: str) -> int:
     return 0 if ok else 1
 
 
+def _depop(conn, args) -> int:
+    from . import settings
+    from .sources.base import SearchFilters, SourceError
+
+    client = settings.depop_client(conn)
+    if client is None:
+        print("error: set up Oxylabs (OXYLABS_USERNAME/OXYLABS_PASSWORD or Settings → Depop) or a Parallel key "
+              "first.", file=sys.stderr)
+        return 2
+    try:
+        found = client.search(args.query, SearchFilters(max_price_cents=args.max, limit=60))
+    except SourceError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    for f in found:
+        print(f"${f.price_cents / 100:>8,.2f}  {f.title[:70]}\n           {f.url}")
+    print(f"\n{len(found)} listing(s) via {type(client).__name__.replace('Depop', '')}.")
+    if args.add and found:
+        from .evaluate import Evaluator
+        from .ingest import ingest_listings
+
+        ingest_listings(conn, "depop", found)
+        try:
+            Evaluator(conn).evaluate_all()
+        except (FeeScheduleError, ValueError):
+            pass
+        print("Added to Deals.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:  # old Windows consoles use a code page without arrows or curly quotes; never crash on them
@@ -148,6 +180,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("run", help="run saved searches, detect sales, rescore, and print alerts")
     sub.add_parser("doctor", help="check the setup: database, keys, and optional services")
     sub.add_parser("today", help="print today's to-do list")
+    dp = sub.add_parser("depop", help="search Depop (through Oxylabs or Parallel) and print what comes back")
+    dp.add_argument("query")
+    dp.add_argument("--max", type=cents, help="highest price")
+    dp.add_argument("--add", action="store_true", help="also add the results to Deals")
 
     p = sub.add_parser("profit", help="estimate profit on one flip")
     p.add_argument("--platform", required=True, help="where you'll sell it: ebay, poshmark, depop, ...")
@@ -205,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("Nothing to do. Nice.")
             print(f"\nTip: {tip_of_the_day()}")
             return 0
+        if args.command == "depop":
+            return _depop(conn, args)
         if args.command in ("import-listings", "import-comps"):
             from .imports import import_comps_csv, import_listings_csv
 

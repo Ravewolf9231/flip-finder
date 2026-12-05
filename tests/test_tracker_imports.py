@@ -132,3 +132,16 @@ def test_duplicate_groups(conn):
     assert assign_duplicate_groups(conn) == 1
     groups = dict(conn.execute("SELECT external_id, dup_group FROM listings").fetchall())
     assert groups["1"] == groups["2"] is not None and groups["3"] is None
+
+
+def test_cli_today_survives_a_narrow_console_encoding(tmp_path, capsys, monkeypatch):
+    import io
+    import sys
+
+    from flipfinder.cli import main
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    assert main(["--db", str(tmp_path / "t.db"), "today"]) == 0
+    sys.stdout.flush()
+    assert b"Add sold prices" in raw.getvalue()

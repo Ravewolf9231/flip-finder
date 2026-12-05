@@ -134,6 +134,11 @@ def _doctor(conn, db: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:  # old Windows consoles use a code page without arrows or curly quotes; never crash on them
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(prog="flipfinder")
     parser.add_argument("--db", help=f"database file (default: {default_db_path()})")
     sub = parser.add_subparsers(dest="command", required=True)

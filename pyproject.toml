@@ -1,0 +1,34 @@
+[project]
+name = "flipfinder"
+version = "0.1.0"
+description = "Find, score, and track resale flips."
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.6",
+    "Pillow>=10",
+    "keyring>=24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+build = ["pyinstaller>=6.3"]
+
+[project.scripts]
+flipfinder = "flipfinder.cli:main"
+
+[project.gui-scripts]
+flipfinder-gui = "flipfinder.gui.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+flipfinder = ["db/*.sql", "gui/*.png", "gui/*.ico"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

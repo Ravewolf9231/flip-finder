@@ -1,0 +1,29 @@
+name: Build Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[dev,build]"
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+      - name: Build
+        run: pyinstaller --noconfirm --clean packaging/flipfinder.spec
+      - name: Smoke test the build
+        run: dist\FlipFinder\flipfinder-cli.exe --db "$env:RUNNER_TEMP\smoke.db" profit --platform ebay --buy 25 --sell 80
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlipFinder-windows
+          path: dist/FlipFinder
